@@ -124,7 +124,9 @@ Declared with the schema. "New field" ones come with their backfill.
 
 ## 10. Tasks
 
-**Status:** every module PASSED (latest: customers and partners at 106bc41); B1, B2 are in PR #1 with the S1 and badge fixes. Left: B58b, B58c, B62b–d, cleanup B63, final verification of the branch. Owner questions: all answered (section 11).
+**Status:** Stage P complete. Final verification PASS at 9ffc936 (full live e2e 3026 passed, 416 skipped, 0 failed; production build has every admin screen on live data).
+
+**Merging with the release branch** (trial at d0daf74): 13 conflicts, all under `apps/api`; take this branch's side for each, then delete `apps/api/src/e2e/legacy-editor-badges.spec.ts` (it merges cleanly but tests the removed legacy editor). Go-live settings and checks: `docs/RELEASE_CHECKLIST.md`.
 
 Each is one commit, at most 3 files, spec first. The Proof column says what proves it. A task that does not fit is split with the Tech Lead's agreement and recorded here. **Cut-over** tasks also run the full web e2e with `E2E_API=1`.
 
