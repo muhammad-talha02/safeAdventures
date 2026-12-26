@@ -3,9 +3,7 @@ import { InjectModel } from '@nestjs/mongoose';
 import type { PriceLine } from '../../commerce/price-lines';
 import { isValidObjectId, Model, Types } from 'mongoose';
 import { Addon, Order, Payment, Refund, Voucher } from '../../schemas';
-
-/** A checkout that failed or is still waiting never became a booking. */
-const BOOKED = ['paid', 'confirmed', 'cancelled', 'refunded', 'partially_refunded'];
+import { BOOKED, MADE } from '../customers/customer.pipeline';
 
 export interface StoredOrderItem {
   id: string;
@@ -91,15 +89,25 @@ export class OrderDetailRepository {
 
   /** The bookings made with one email, and the payments made for them. */
   async customer(customerKey: string) {
-    const orders = await this.orders
+    const found = await this.orders
       .find({ customerKey, status: { $in: BOOKED } })
       .sort({ createdAt: -1 })
-      .select('createdAt refundedMinor')
-      .lean<{ _id: Types.ObjectId; createdAt: Date; refundedMinor?: number }[]>();
+      .select('status createdAt refundedMinor')
+      .lean<{ _id: Types.ObjectId; status: string; createdAt: Date; refundedMinor?: number }[]>();
     const payments = await this.payments
-      .find({ orderId: { $in: orders.map((order) => String(order._id)) } })
-      .select('status amountMinor')
-      .lean<{ status: string; amountMinor: number }[]>();
-    return { orders, payments };
+      .find({ orderId: { $in: found.map((order) => String(order._id)) } })
+      .select('orderId status amountMinor refundStartedAt')
+      .lean<{ orderId: string; status: string; amountMinor: number; refundStartedAt?: Date }[]>();
+    // As on the customer screen: cancelled before anything was booked is not a booking.
+    const made = new Set(
+      payments
+        .filter((payment) => MADE.includes(payment.status) && !payment.refundStartedAt)
+        .map((payment) => payment.orderId),
+    );
+    const orders = found.filter(
+      (order) => order.status !== 'cancelled' || made.has(String(order._id)),
+    );
+    const counted = new Set(orders.map((order) => String(order._id)));
+    return { orders, payments: payments.filter((payment) => counted.has(payment.orderId)) };
   }
 }

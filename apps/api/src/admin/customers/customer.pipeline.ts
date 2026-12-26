@@ -8,6 +8,11 @@ import { containing } from '../platform/pagination';
 
 /** A checkout that failed or is still waiting never became a booking. */
 export const BOOKED = ['paid', 'confirmed', 'cancelled', 'refunded', 'partially_refunded'];
+/**
+ * How a payment of a booking that was really made reads: money taken, or cash promised and then
+ * called off. An unpaid checkout that was cancelled has only failed payments.
+ */
+export const MADE = ['paid', 'partially_refunded', 'refunded', 'cancelled', 'due'];
 const GOING_AHEAD = ['paid', 'confirmed', 'partially_refunded'];
 const TAKEN = ['paid', 'partially_refunded', 'refunded'];
 /** After every date, so people with no trip ahead come last. */
@@ -18,7 +23,7 @@ const SORTS: Record<CustomerSort, Record<string, 1 | -1>> = {
   '-spend': { spendMinor: -1, _id: 1 },
 };
 
-export function bookedOrders(extra: Record<string, unknown> = {}): PipelineStage.Match {
+function bookedOrders(extra: Record<string, unknown> = {}): PipelineStage.Match {
   return { $match: { customerKey: { $type: 'string' }, status: { $in: BOOKED }, ...extra } };
 }
 
@@ -55,6 +60,24 @@ export function keptMoney(payments: string): PipelineStage[] {
       },
     },
   ] as PipelineStage[];
+}
+
+/**
+ * Drops checkouts cancelled before anything was booked. A payment that came too late and was sent
+ * back (`refundStartedAt`) booked nothing either. Needs the payments `keptMoney` joins.
+ */
+const ONLY_MADE: PipelineStage.Match = {
+  $match: {
+    $or: [
+      { status: { $ne: 'cancelled' } },
+      { payments: { $elemMatch: { status: { $in: MADE }, refundStartedAt: null } } },
+    ],
+  },
+};
+
+/** The bookings that count, each with the money kept from it. */
+export function bookings(payments: string, extra: Record<string, unknown> = {}): PipelineStage[] {
+  return [bookedOrders(extra), ...keptMoney(payments), ONLY_MADE] as PipelineStage[];
 }
 
 /** Customer accounts as rows without a booking; deleted ones are nobody. */
@@ -120,8 +143,7 @@ export function peopleStages(
   key?: string,
 ): PipelineStage[] {
   return [
-    bookedOrders(key ? { customerKey: key } : {}),
-    ...keptMoney(payments),
+    ...bookings(payments, key ? { customerKey: key } : {}),
     accounts(users, key),
     ...grouped(today),
   ] as PipelineStage[];

@@ -3,7 +3,7 @@ import { InjectModel } from '@nestjs/mongoose';
 import type { CustomerCounts, CustomerExportQuery } from '@safeadventures/shared';
 import { Model, Types, type PipelineStage } from 'mongoose';
 import { Order, Payment, User } from '../../schemas';
-import { bookedOrders, chosenStages, keptMoney, peopleStages } from './customer.pipeline';
+import { bookings, chosenStages, peopleStages } from './customer.pipeline';
 
 export interface StoredPerson {
   _id: string;
@@ -64,11 +64,11 @@ export class CustomerRepository {
 
   /** All of them: one person's bookings, and a short list would be read as complete. */
   ordersOf(key: string): Promise<PersonOrder[]> {
-    return this.orders
-      .find(bookedOrders({ customerKey: key }).$match)
-      .sort({ createdAt: -1 })
-      .select('reference createdAt status totals.totalMinor')
-      .lean<PersonOrder[]>();
+    return this.run<PersonOrder>([
+      ...bookings(this.payments.collection.name, { customerKey: key }),
+      { $sort: { createdAt: -1 } },
+      { $project: { reference: 1, createdAt: 1, status: 1, 'totals.totalMinor': 1 } },
+    ]);
   }
 
   /** How many people there are, whatever the list is filtered to. */
@@ -92,8 +92,7 @@ export class CustomerRepository {
   /** Money kept from bookings made since then, and from how many of them. */
   async collectedSince(since: Date) {
     const [found] = await this.run<{ collectedMinor: number; collectedBookings: number }>([
-      bookedOrders({ createdAt: { $gte: since } }),
-      ...keptMoney(this.payments.collection.name),
+      ...bookings(this.payments.collection.name, { createdAt: { $gte: since } }),
       { $match: { kept: { $gt: 0 } } },
       {
         $group: { _id: null, collectedMinor: { $sum: '$kept' }, collectedBookings: { $sum: 1 } },

@@ -29,6 +29,8 @@ interface Booking {
   paidMinor?: number;
   refundedMinor?: number;
   daysAgo?: number;
+  /** The payment as stored; by default paid, or still waiting on an open checkout. */
+  payment?: { status: string; refundStartedAt?: Date };
 }
 let number = 0;
 
@@ -40,6 +42,7 @@ async function booking({
   paidMinor = 10_000,
   refundedMinor = 0,
   daysAgo = 0,
+  payment = { status: status === 'pending_payment' ? 'requires_action' : 'paid' },
 }: Booking) {
   const _id = new Types.ObjectId();
   await model<Order>(Order.name).collection.insertOne({
@@ -59,7 +62,7 @@ async function booking({
     orderId: String(_id),
     providerRef: `cust_${number}`,
     amountMinor: paidMinor,
-    status: status === 'pending_payment' ? 'requires_action' : 'paid',
+    ...payment,
   });
 }
 
@@ -72,7 +75,26 @@ beforeAll(async () => {
   const guest = 'repeat@example.test';
   await booking({ email: guest, name: 'Old Name', dates: [trip(-20)], daysAgo: 200 });
   await booking({ email: guest, dates: [trip(5), trip(30)], refundedMinor: 2000 });
-  await booking({ email: guest, status: 'cancelled', dates: [trip(2)], paidMinor: 0 });
+  await booking({
+    email: guest,
+    status: 'cancelled',
+    dates: [trip(2)],
+    paidMinor: 0,
+    payment: { status: 'cancelled' },
+  });
+  // Never paid, then cancelled: not a booking. The second one's money came late and went back.
+  await booking({ email: guest, status: 'cancelled', payment: { status: 'failed' } });
+  await booking({
+    email: guest,
+    status: 'cancelled',
+    payment: { status: 'refunded', refundStartedAt: new Date() },
+  });
+  await booking({
+    email: 'never@example.test',
+    name: 'Never Paid',
+    status: 'cancelled',
+    payment: { status: 'failed' },
+  });
   await booking({ email: guest, status: 'pending_payment' });
   await booking({ email: 'big@example.test', name: 'Big Spender', paidMinor: 90_000 });
   await booking({ email: 'gave-up@example.test', name: 'Gave Up', status: 'failed' });
