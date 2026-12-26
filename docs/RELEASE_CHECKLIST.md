@@ -196,6 +196,14 @@ Update this table with the commit of each fix, and keep it until the fixes are i
 - Watch for a late-payment refund that keeps failing until Stripe stops redelivering (about 3 days): the money stays taken and nothing retries. Check payments that have `refundStartedAt` set and a status other than `refunded`.
 - Watch refunds left `pending` in the refund ledger. Two rare cases are not closed: (a) a server process frozen for minutes between its last check and the refund leaving; (b) a refund Stripe processes more than 2 minutes after our call timed out, once it has been written off. After go-live, compare Stripe's refunds with the ledger.
 
+**Before go-live, admin panel (Phase 2)**
+
+- Do one Stripe test-mode refund from the payments screen (part of an amount) and one staff cancel with a refund. Stripe has only been mocked.
+- The first start fills `customerKey` on older orders and accounts and enters older refunds in the ledger. Check the log for `Order backfill failed` or `Account key backfill failed`.
+- Payments CSV VAT: refunds are negative with negative VAT; unpaid, failed and cancelled rows have none. The accountant to confirm (OQ18).
+- Cash for pay-on-the-day bookings is not recorded, so revenue, payments and promo figures show it as due or nothing (owner question).
+- Lists capped at 200, newest first: promo codes, team, partner applications. The dashboard shows at most 50 alerts and 20 new applications, a booking 100 history entries.
+
 **Known after the fixes (S4, not blocking)**
 
 - Several deliveries of one late payment arriving together: one succeeds, the others answer 500 and Stripe retries. Money and email go out once.
@@ -203,6 +211,6 @@ Update this table with the commit of each fix, and keep it until the fixes are i
 
 **Also for the release PR description**
 
-- The new admin screens of Phase 2 run on sample data only. A production build refuses sample data, so this release shows the existing bookings, products, content and settings screens. Dashboard, calendar, customers, partners, payments, promos and team have no screen until their API exists.
+- Every admin screen (dashboard, bookings, tours, calendar, customers, partners, payments, promo codes, team, settings) now reads and writes the real API. A production build still refuses sample data.
 - Open owner items: missing values (section 2), claims to verify (section 3), owner questions (section 4 here, and `docs/PHASE2_PLAN.md` section 5 for the admin panel).
 - Accepted known issues and what was not verified: sections 6 and 7.
