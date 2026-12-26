@@ -39,3 +39,10 @@ test('approve and reject are final, and approving twice is one result', async ()
     error: 'notFound',
   });
 });
+
+test('asking for details again writes nothing new', async () => {
+  const api = client();
+  const id = await waiting(api);
+  const first = await api.decide(id, 'ask', { note: 'Send the licence.' });
+  assert.deepEqual(await api.decide(id, 'ask', { note: 'Another note' }), first);
+});

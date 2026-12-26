@@ -43,10 +43,10 @@ export class PartnerService {
       const current = await this.repository.find(applicationId, session);
       if (!current) throw new DomainError(404, 'NOT_FOUND');
       const status = STATUS_OF[decision];
+      // The same answer again is returned as it stands: nothing is written, the note is kept.
+      if (current.status === status) return current;
       const change = { status, decidedBy: staff.id, ...(note && { note }) };
       const saved = await this.repository.decide(applicationId, change, session);
-      // The same final decision again is answered as before, so a repeat changes nothing.
-      if (!saved && current.status === status) return current;
       if (!saved) throw new DomainError(409, 'ALREADY_DECIDED');
       await this.audit.record(
         {

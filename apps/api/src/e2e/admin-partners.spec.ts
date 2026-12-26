@@ -102,6 +102,17 @@ describe('partner applications', () => {
     expect(await model<AuditLog>(AuditLog.name).countDocuments({ entityId: id })).toBe(1);
   });
 
+  it('write nothing when more is asked for again', async () => {
+    const id = await application();
+    const first = await decide(id, 'ask', { note: 'Send the licence' });
+
+    const again = await decide(id, 'ask', { note: 'Another note' });
+
+    expect(again.status).toBe(201);
+    expect(again.body).toEqual(first.body);
+    expect(await model<AuditLog>(AuditLog.name).countDocuments({ entityId: id })).toBe(1);
+  });
+
   it('may still be approved or rejected after more was asked for', async () => {
     const id = await application();
 

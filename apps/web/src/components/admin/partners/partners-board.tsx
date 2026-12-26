@@ -65,6 +65,7 @@ export function PartnersBoard() {
         <DecisionDialog
           {...asked}
           onClose={() => setAsked(null)}
+          onRefused={refresh}
           onDecided={() => {
             setDecidedId(asked.application.id);
             setAsked(null);

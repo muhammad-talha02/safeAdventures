@@ -16,11 +16,14 @@ export function DecisionDialog({
   decision,
   onClose,
   onDecided,
+  onRefused,
 }: {
   application: PartnerApplication;
   decision: PartnerDecision;
   onClose: () => void;
   onDecided: () => void;
+  /** Someone else decided first: the list is read again. */
+  onRefused: () => void;
 }) {
   const [note, setNote] = useState('');
   const [refusal, setRefusal] = useState<string | null>(null);
@@ -34,6 +37,7 @@ export function DecisionDialog({
     if (result?.ok) onDecided();
     else if (result?.error === 'refused' && result.reason) {
       setRefusal(words.refusals[result.reason]);
+      onRefused();
     }
   }
 

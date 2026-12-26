@@ -44,10 +44,9 @@ export function createMockPartnersClient(options: MockOptions = {}): PartnersCli
         if (!request.success) return failed('refused');
         return server.onRow<PartnerApplication, PartnerRefusal>(applicationId, (current) => {
           const status = STATUS_OF[decision];
-          const isFinal = current.status === 'approved' || current.status === 'rejected';
-          if (isFinal) {
-            // The same decision again is answered as before, so a repeat changes nothing.
-            if (current.status === status) return { row: current, data: { ...current } };
+          // The same answer again is returned as it stands, so a repeat changes nothing.
+          if (current.status === status) return { row: current, data: { ...current } };
+          if (current.status === 'approved' || current.status === 'rejected') {
             return { refused: 'already_decided' as const };
           }
           const next: PartnerApplication = {
