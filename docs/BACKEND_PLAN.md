@@ -124,7 +124,7 @@ Declared with the schema. "New field" ones come with their backfill.
 
 ## 10. Tasks
 
-**Status:** every module PASSED (latest: customers and partners at 106bc41); B1, B2 are in PR #1 with the S1 and badge fixes. Left: B58b, B58c, B62b–d, cleanup B63, final verification of the branch. Open for the owner: cash received for pay-on-arrival; inviting an existing customer as staff; business details on vouchers; whether an earlier staff refund counts against a guest's policy refund.
+**Status:** every module PASSED (latest: customers and partners at 106bc41); B1, B2 are in PR #1 with the S1 and badge fixes. Left: B58b, B58c, B62b–d, cleanup B63, final verification of the branch. Owner questions: all answered (section 11).
 
 Each is one commit, at most 3 files, spec first. The Proof column says what proves it. A task that does not fit is split with the Tech Lead's agreement and recorded here. **Cut-over** tasks also run the full web e2e with `E2E_API=1`.
 
@@ -251,6 +251,16 @@ Each is one commit, at most 3 files, spec first. The Proof column says what prov
 - Adult and per-vehicle prices are above 0; child and infant may be 0. An extra may be free.
 - A payment arriving after the hold expired is confirmed if seats are free, else refunded (built in P1b).
 - The rulings in `docs/PHASE2_PLAN.md` sections 3 and 4 apply to every task. The one replaced is P2's `Origin` check (ADR 9: the proxy removes the header).
+
+Confirmed by the owner (relayed by the coordinator, 2026-12-26):
+
+1. No "cash received" action; revenue is money collected online.
+2. Abandoned checkouts do not appear under Needs attention.
+3. A person with a customer account cannot be invited as staff.
+4. Nothing is added to vouchers; the settings wording says what really happens.
+5. A late payment whose promo code is used up meanwhile is confirmed at the price paid.
+6. A total above AED 0 and below AED 2 is refused with a reason; AED 0 is free.
+7. Cancelling after a partial refund: the policy formula is unchanged; never refund more than was paid.
 
 ## 12. Not verifiable here
 
