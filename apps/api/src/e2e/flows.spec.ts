@@ -916,7 +916,7 @@ describe('Admin', () => {
   });
 
   it('admin product list includes every seeded product', async () => {
-    const res = await admin.get('/admin/products');
+    const res = await admin.get('/admin/catalog/products');
     expect(res.body.length).toBeGreaterThanOrEqual(4);
   });
 

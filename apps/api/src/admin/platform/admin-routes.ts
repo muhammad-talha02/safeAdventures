@@ -5,7 +5,7 @@ import { CrossSiteGuard } from './cross-site.guard';
 import { PERMISSION_KEY, StaffGuard } from './staff.guard';
 
 /** Controllers from before the shared contracts. Each leaves this list at its module's cut-over. */
-const WITHOUT_CONTRACT = ['AdminController', 'AdminCatalogController'];
+const WITHOUT_CONTRACT = ['AdminCatalogController'];
 
 interface AdminRoute {
   name: string;

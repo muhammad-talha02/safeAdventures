@@ -5,7 +5,6 @@ import { JwtModule } from '@nestjs/jwt';
 import { ThrottlerModule } from '@nestjs/throttler';
 import { LoggerModule } from 'nestjs-pino';
 import { AdminCatalogController } from './admin/admin-catalog.controller';
-import { AdminController } from './admin/admin.controller';
 import { AssetsModule } from './admin/catalog/assets.module';
 import { ProductsModule } from './admin/catalog/products.module';
 import { BookingsModule } from './admin/bookings/bookings.module';
@@ -95,7 +94,6 @@ import { SeedService } from './seed/seed.service';
     ContentController,
     BookingController,
     AuthController,
-    AdminController,
     AdminCatalogController,
     SiteController,
   ],
