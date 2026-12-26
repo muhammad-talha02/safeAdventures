@@ -201,7 +201,7 @@ Update this table with the commit of each fix, and keep it until the fixes are i
 - Do one Stripe test-mode refund from the payments screen (part of an amount) and one staff cancel with a refund. Stripe has only been mocked.
 - The first start fills `customerKey` on older orders and accounts and enters older refunds in the ledger. Check the log for `Order backfill failed` or `Account key backfill failed`.
 - Payments CSV VAT: refunds are negative with negative VAT; unpaid, failed and cancelled rows have none. The accountant to confirm (OQ18).
-- Cash for pay-on-the-day bookings is not recorded, so revenue, payments and promo figures show it as due or nothing (owner question).
+- Revenue is money collected online (owner's ruling): pay-on-the-day bookings show as due on the payments screen and add nothing to revenue or promo figures.
 - Lists capped at 200, newest first: promo codes, team, partner applications. The dashboard shows at most 50 alerts and 20 new applications, a booking 100 history entries.
 
 **Known after the fixes (S4, not blocking)**

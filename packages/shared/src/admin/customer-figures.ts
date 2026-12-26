@@ -34,7 +34,7 @@ const HEADER = [
   'Spend AED',
   'Last trip',
   'Next trip',
-  'First channel',
+  'Latest channel',
 ];
 
 export function customersCsv(people: readonly Customer[]): string {

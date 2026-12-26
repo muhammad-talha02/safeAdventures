@@ -47,3 +47,7 @@ test('the CSV lists each person, neutralising formulas', () => {
     `"'=Test","a@example.test","+971500000000","2","123.45","","2027-02-01",""`,
   );
 });
+
+test('the channel column says it is the latest one, which is what is sent', () => {
+  assert.ok(customersCsv([]).includes('"Latest channel"'));
+});
