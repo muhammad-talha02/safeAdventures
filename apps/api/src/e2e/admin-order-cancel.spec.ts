@@ -47,8 +47,12 @@ async function paidBooking() {
   return started.body.orderId as string;
 }
 
-const cancel = (id: string, body: unknown, browser = admin) =>
-  browser.post(`/admin/orders/${id}/cancel`, body);
+/** As the dialog would send it: with the figure it showed, the whole unpaid-back total. */
+const cancel = async (id: string, body: object, browser = admin) => {
+  const order = await model<Order>(Order.name).findById(id).lean();
+  const expectedRefundableMinor = order!.totals.totalMinor - (order!.refundedMinor ?? 0);
+  return browser.post(`/admin/orders/${id}/cancel`, { expectedRefundableMinor, ...body });
+};
 
 const audited = (id: string) =>
   model<AuditLog>(AuditLog.name).find({ entityId: id, action: 'order.cancel' }).lean();

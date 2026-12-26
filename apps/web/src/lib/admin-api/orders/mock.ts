@@ -1,5 +1,7 @@
 /** The bookings client over invented data held in memory: a reload starts again. */
 import {
+  cancelActionFor,
+  refundableMinorOf,
   cancelOrderRequestSchema,
   orderExportQuerySchema,
   orderListQuerySchema,
@@ -48,6 +50,10 @@ function changes({ answer, onRow }: Server, now: () => Date): Omit<OrdersClient,
         const request = cancelOrderRequestSchema.safeParse(input);
         if (!request.success) return failed('refused');
         return onRow<CancelOrderResponse, CancelRefusal>(orderId, (row) => {
+          const shown = request.data.expectedRefundableMinor;
+          if (cancelActionFor(row.status) && shown !== refundableMinorOf(row)) {
+            return { refused: 'refundable_changed' };
+          }
           const result = cancelled(row, request.data, now());
           if (!result) return { refused: 'refund_too_high' };
           return { row: result.order, data: result.answer };

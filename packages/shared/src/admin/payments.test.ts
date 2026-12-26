@@ -49,6 +49,7 @@ test('the list filters by type, status and a forward date range', () => {
 test('a partial refund is a positive amount with a reason and a request key', () => {
   const request = {
     amountMinor: 5000,
+    expectedRefundableMinor: 9000,
     reason: 'Late pickup',
     idempotencyKey: '7f0c2a51-9a53-4a0e-8d2b-0c7c2f4b5e11',
   };

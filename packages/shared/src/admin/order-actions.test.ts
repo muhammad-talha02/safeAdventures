@@ -16,9 +16,10 @@ import {
 
 test('a cancellation always names its reason and its refund', () => {
   // No default: a client that forgets the amount must not refund everything.
-  assertContract(cancelOrderRequestSchema, { reason: 'Guest asked', refundMinor: 0 });
+  const request = { reason: 'Guest asked', refundMinor: 0, expectedRefundableMinor: 100 };
+  assertContract(cancelOrderRequestSchema, request);
   for (const reason of ['', '   ', 'x'.repeat(501)]) {
-    assert.equal(cancelOrderRequestSchema.safeParse({ reason, refundMinor: 0 }).success, false);
+    assert.equal(cancelOrderRequestSchema.safeParse({ ...request, reason }).success, false);
   }
 });
 
@@ -59,5 +60,6 @@ test('the reasons a cancellation can be refused for are named', () => {
     'order_closed',
     'provider_failed',
     'refund_reconciled',
+    'refundable_changed',
   ]);
 });

@@ -59,6 +59,9 @@ export function createMockPaymentsClient({
         const already = answered.get(idempotencyKey);
         if (already) return succeeded(already);
         if (!rows.some((row) => row.orderId === orderId)) return failed('notFound');
+        if (request.data.expectedRefundableMinor !== refundableOf(rows, orderId)) {
+          return refused('refundable_changed');
+        }
         if (amountMinor > refundableOf(rows, orderId)) return refused('over_refundable');
         if (isProviderDown()) return refused('provider_failed');
         const changed = withRefund(rows, orderId, amountMinor, options.now?.() ?? new Date());

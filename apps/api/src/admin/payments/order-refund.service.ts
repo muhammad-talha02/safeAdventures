@@ -1,5 +1,10 @@
 import { Injectable } from '@nestjs/common';
-import { PAYMENT_STATUSES, type RefundRequest, type RefundResponse } from '@safeadventures/shared';
+import {
+  PAYMENT_STATUSES,
+  refundableMinorOf,
+  type RefundRequest,
+  type RefundResponse,
+} from '@safeadventures/shared';
 import { OrderStateRepository } from '../../commerce/order-state.repository';
 import { DomainError } from '../platform/domain-error';
 import type { StaffMember } from '../platform/staff.guard';
@@ -32,11 +37,12 @@ export class OrderRefundService {
 
   private async send(
     orderId: string,
-    { amountMinor, reason, idempotencyKey }: RefundRequest,
+    { amountMinor, reason, idempotencyKey, expectedRefundableMinor }: RefundRequest,
     staff: StaffMember,
     claimedAt: Date,
   ): Promise<RefundResponse> {
     await this.assertNothingUnseen(orderId, idempotencyKey);
+    await this.assertAsShown(orderId, idempotencyKey, expectedRefundableMinor);
     const paymentId = await this.paymentFor(orderId, idempotencyKey);
     await this.refunds.refund({
       orderId,
@@ -63,6 +69,20 @@ export class OrderRefundService {
     if (found.some((key) => key !== idempotencyKey)) {
       throw new DomainError(409, 'REFUND_RECONCILED');
     }
+  }
+
+  /** A repeat of a finished request moved the figure itself, so it is answered, not refused. */
+  private async assertAsShown(orderId: string, idempotencyKey: string, expectedMinor: number) {
+    if (await this.repository.isDone(orderId, idempotencyKey)) return;
+    const { payments, refundedMinor } = await this.repository.moneyOf(orderId);
+    const refundableMinor = refundableMinorOf({
+      payments: payments.map(({ status, amountMinor }) => ({
+        status: storedValue(PAYMENT_STATUSES, status, 'payment status'),
+        amountMinor,
+      })),
+      refundedMinor,
+    });
+    if (refundableMinor !== expectedMinor) throw new DomainError(409, 'REFUNDABLE_CHANGED');
   }
 
   /** A repeated request goes where it went; a new one to a payment with money still in it. */

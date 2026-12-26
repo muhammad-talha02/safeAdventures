@@ -24,6 +24,8 @@ export interface StaffCancel {
   reason: string;
   /** What to return, 0 to keep the money. */
   refundMinor: number;
+  /** What staff were shown could be refunded. */
+  expectedRefundableMinor: number;
   actorId: string;
 }
 
@@ -120,7 +122,7 @@ export class CancelService {
 
   private async closePaidByStaff(
     orderId: string,
-    { reason, refundMinor, actorId }: StaffCancel,
+    { reason, refundMinor, actorId, expectedRefundableMinor }: StaffCancel,
     record: RecordCancel,
     claimedAt: Date,
   ): Promise<CancelOutcome> {
@@ -129,14 +131,19 @@ export class CancelService {
     if (found.some((key) => !key.startsWith(cancelKeys(orderId)))) {
       throw new DomainError(409, 'REFUND_RECONCILED');
     }
-    // What a failed earlier attempt really sent counts towards what staff ask for now: only the
-    // difference goes out, and nothing when more than that has already gone.
+    // What a failed earlier attempt really sent is part of this cancel, and already in the figure
+    // staff were shown.
     const sent = await this.refunds.returnedUnder(orderId, cancelKeys(orderId));
     // Read under the claim: no other cancel can change the booking now.
     const order = (await this.orders.findById(orderId).lean())!;
     const returned = order.refundedMinor ?? 0;
-    const extra = Math.max(0, refundMinor - sent);
-    if (extra > 0 && extra > (await this.refundableMinor(orderId, returned))) {
+    const refundable = await this.refundableMinor(orderId, returned);
+    if (refundable !== expectedRefundableMinor) {
+      throw new DomainError(409, 'REFUNDABLE_CHANGED');
+    }
+    // Staff chose against the figure they were shown, so what they ask for is what goes out now.
+    const extra = refundMinor;
+    if (extra > refundable) {
       throw new DomainError(409, 'REFUND_TOO_HIGH');
     }
     const amountMinor = sent + extra;

@@ -16,6 +16,15 @@ import {
 } from './refund-form';
 import { paymentStrings as words } from './strings';
 
+/** Why the API would not act on the figures shown. */
+type Stale = 'refund_reconciled' | 'refundable_changed';
+
+function staleText(why: Stale, shown: PaymentRow, fresh: PaymentRow): string {
+  if (why === 'refundable_changed') return words.moved(money(fresh.refundableMinor));
+  const gone = fresh.refundedMinor - shown.refundedMinor;
+  return refundConfirmedText(gone > 0 ? money(gone) : undefined);
+}
+
 /**
  * Two steps: the boxes, then the question; a refund is sent from the second only. When no answer
  * comes, nothing more can be sent until the booking's payments have been read again.
@@ -34,8 +43,8 @@ export function useRefund(start: PaymentRow, keys: RefundKeys, onDone: (amount: 
   const [isReading, setReading] = useState(false);
   // A refund is with the provider: nothing more is sent from this dialog.
   const [isAwaiting, setAwaiting] = useState(false);
-  // An earlier refund was confirmed: the figures have to be read before anything else.
-  const [isReconciled, setReconciled] = useState(false);
+  // The API says the figures moved: they have to be read before anything else.
+  const [stale, setStale] = useState<Stale | null>(null);
 
   async function send() {
     if (!refund) return;
@@ -43,18 +52,22 @@ export function useRefund(start: PaymentRow, keys: RefundKeys, onDone: (amount: 
     const idempotencyKey = keyFor(keys, row.orderId, { ...refund, refundableMinor });
     setNote(null);
     const result = await run(async () =>
-      (await paymentsClient()).refund(row.orderId, { ...refund, idempotencyKey }),
+      (await paymentsClient()).refund(row.orderId, {
+        ...refund,
+        idempotencyKey,
+        expectedRefundableMinor: refundableMinor,
+      }),
     );
     if (result?.ok) {
       keys.delete(row.orderId);
-      onDone(refund.amountMinor);
-    } else if (result?.error === 'refused' && result.reason === 'refund_reconciled') {
-      keys.delete(row.orderId);
-      setReconciled(true);
-      await readAgain(true);
-    } else if (result?.error === 'refused' && result.reason) {
-      setNote(words.refusals[result.reason]);
+      return onDone(refund.amountMinor);
     }
+    if (result?.error !== 'refused' || !result.reason) return;
+    if (result.reason === 'refund_reconciled' || result.reason === 'refundable_changed') {
+      keys.delete(row.orderId);
+      setStale(result.reason);
+      await readAgain(result.reason);
+    } else setNote(words.refusals[result.reason]);
   }
 
   /** Back to empty boxes on fresh figures: whatever comes next is typed and confirmed anew. */
@@ -63,11 +76,11 @@ export function useRefund(start: PaymentRow, keys: RefundKeys, onDone: (amount: 
     setRow(fresh);
     setBoxes((current) => ({ ...current, amount: '' }));
     setAsking(false);
-    setReconciled(false);
+    setStale(null);
     setNote(text);
   }
 
-  async function readAgain(wasReconciled = isReconciled) {
+  async function readAgain(why: Stale | null = stale) {
     setReading(true);
     const client = await paymentsClient();
     const result = await client.list({ q: row.reference, pageSize: 100 });
@@ -78,10 +91,7 @@ export function useRefund(start: PaymentRow, keys: RefundKeys, onDone: (amount: 
     reset();
     const outcome = reloadedOutcome(row, fresh);
     setAwaiting(outcome === 'pending');
-    if (wasReconciled) {
-      const gone = fresh.refundedMinor - row.refundedMinor;
-      return startOver(fresh, refundConfirmedText(gone > 0 ? money(gone) : undefined));
-    }
+    if (why) return startOver(fresh, staleText(why, row, fresh));
     if (outcome === 'none') return setNote(words.notRecorded);
     const left = money(fresh.refundableMinor);
     const said = {
@@ -101,7 +111,7 @@ export function useRefund(start: PaymentRow, keys: RefundKeys, onDone: (amount: 
     note,
     error,
     /** Money may have moved: the figures must be read before anything else is sent. */
-    isUnknown: error === 'unknown' || isReconciled,
+    isUnknown: error === 'unknown' || stale !== null,
     isUnread,
     isAwaiting,
     isBusy: isBusy || isReading,

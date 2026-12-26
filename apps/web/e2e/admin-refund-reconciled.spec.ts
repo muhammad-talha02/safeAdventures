@@ -113,3 +113,46 @@ test('booking: the cancel dialog says the same, and shows the new figures', asyn
   await expect(page.locator('main')).not.toContainText('Refund pending confirmation');
   expect(asked).toBe(1);
 });
+
+test('payments: the dialog says a refund is pending, and asks again if the figure moved', async ({
+  page,
+}) => {
+  const sent: { expectedRefundableMinor: number }[] = [];
+  let isMoved = false;
+  await asStaff(page, (path, route) => {
+    if (path.endsWith('/refunds')) {
+      sent.push(route.request().postDataJSON());
+      isMoved = true;
+      return route.fulfill({ status: 409, json: { statusCode: 409, code: 'REFUNDABLE_CHANGED' } });
+    }
+    const row = {
+      id: '64b000000000000000000101',
+      createdAt: '2027-01-02T10:00:00.000Z',
+      orderId: paidBooking.id,
+      reference: 'SA-TEST1',
+      guestName: 'Test Guest',
+      provider: 'stripe',
+      type: 'payment',
+      currency: 'AED',
+      amountMinor: 899,
+      status: 'partially_refunded',
+      refundableMinor: isMoved ? 100 : 599,
+      refundedMinor: isMoved ? 499 : 0,
+      pendingRefundMinor: isMoved ? 300 : 300,
+    };
+    const totals = { collectedMinor: 899, refundedMinor: 0, dueMinor: 0 };
+    return route.fulfill({ json: { items: [row], total: 1, page: 1, pageSize: 25, totals } });
+  });
+  await gotoLocale(page, '/admin/payments');
+  await page.getByRole('button', { name: 'Refund SA-TEST1' }).filter({ visible: true }).click();
+  const dialog = page.getByRole('dialog', { name: 'Refund SA-TEST1' });
+  await expect(dialog).toContainText(`A refund of ${money(300)} is waiting for the payment`);
+  await dialog.getByRole('textbox', { name: 'Amount (AED)' }).fill('3');
+  await dialog.getByRole('textbox', { name: 'Reason' }).fill('Late pickup');
+  await dialog.getByRole('button', { name: 'Review refund' }).click();
+  await dialog.getByRole('button', { name: `Refund ${money(300)}` }).click();
+
+  await expect(dialog).toContainText(`Nothing was sent. ${money(100)} can be refunded now.`);
+  await expect(dialog.getByRole('textbox', { name: 'Amount (AED)' })).toHaveValue('');
+  expect(sent).toEqual([expect.objectContaining({ expectedRefundableMinor: 599 })]);
+});

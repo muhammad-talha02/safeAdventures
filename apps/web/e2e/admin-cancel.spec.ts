@@ -155,7 +155,8 @@ test('only one request goes while it is in flight, and the dialog stays', async 
   release();
 
   await expect(dialog).toHaveCount(0);
-  expect(sent).toEqual([{ reason: 'Guest asked', refundMinor: refundableMinorOf(paidBooking) }]);
+  const all = refundableMinorOf(paidBooking);
+  expect(sent).toEqual([{ reason: 'Guest asked', refundMinor: all, expectedRefundableMinor: all }]);
 });
 
 test('a booking closed in the meantime is read again, and says why', async ({ page }) => {

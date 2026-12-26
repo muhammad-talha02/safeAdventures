@@ -49,7 +49,7 @@ test('each call uses the route and method the API declares', async () => {
   const at = '2027-01-02T03:04:05.000Z';
 
   await client.get('a/b');
-  await client.cancel('o1', { reason: 'Storm', refundMinor: 0 });
+  await client.cancel('o1', { reason: 'Storm', refundMinor: 0, expectedRefundableMinor: 0 });
   await client.updatePickup('o1', { pickup: 'Marina', requests: '', updatedAt: at });
   await client.resendVoucher('o1');
   await client.addNote('o1', { text: 'Called' });
@@ -59,7 +59,7 @@ test('each call uses the route and method the API declares', async () => {
     {
       method: 'POST',
       url: '/v1/admin/orders/o1/cancel',
-      body: { reason: 'Storm', refundMinor: 0 },
+      body: { reason: 'Storm', refundMinor: 0, expectedRefundableMinor: 0 },
     },
     {
       method: 'PATCH',
@@ -73,11 +73,14 @@ test('each call uses the route and method the API declares', async () => {
 
 test('the refusals the screens word come through by name', async () => {
   answers(409, refusal('REFUND_TOO_HIGH'));
-  assert.deepEqual(await client.cancel('o1', { reason: 'x', refundMinor: 1 }), {
-    ok: false,
-    error: 'refused',
-    reason: 'refund_too_high',
-  });
+  assert.deepEqual(
+    await client.cancel('o1', { reason: 'x', refundMinor: 1, expectedRefundableMinor: 0 }),
+    {
+      ok: false,
+      error: 'refused',
+      reason: 'refund_too_high',
+    },
+  );
 
   answers(409, refusal('VERSION_CONFLICT'));
   const stale = await client.updatePickup('o1', { pickup: '', requests: '', updatedAt: 'x' });
@@ -88,7 +91,11 @@ test('each reason a cancel can be refused for comes through by name', async () =
   for (const code of ['CANCEL_IN_PROGRESS', 'ORDER_CLOSED', 'PROVIDER_FAILED']) {
     answers(409, refusal(code));
 
-    const result = await client.cancel('o1', { reason: 'x', refundMinor: 0 });
+    const result = await client.cancel('o1', {
+      reason: 'x',
+      refundMinor: 0,
+      expectedRefundableMinor: 0,
+    });
 
     assert.deepEqual(result, { ok: false, error: 'refused', reason: code.toLowerCase() });
   }

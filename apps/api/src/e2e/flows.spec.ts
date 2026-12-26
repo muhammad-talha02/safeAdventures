@@ -878,7 +878,11 @@ describe('Admin', () => {
 
   it('TC-23 admin cancel refunds in full, frees the seat, is audited, and is not repeated', async () => {
     const before = await seatsLeft(WEEKDAY);
-    const request = { reason: 'Guest asked', refundMinor: 22410 };
+    const request = {
+      reason: 'Guest asked',
+      refundMinor: 22410,
+      expectedRefundableMinor: 22410,
+    };
     const res = await admin.post(`/admin/orders/${shared.orderId}/cancel`, request);
     expect(res.body).toEqual({ status: 'refunded', refundMinor: 22410 });
     expect(await seatsLeft(WEEKDAY)).toBe(before + 1);
@@ -918,7 +922,8 @@ describe('Admin', () => {
 
   it('cancelling an unknown order is a 404', async () => {
     const unknown = '/admin/orders/000000000000000000000000/cancel';
-    expect((await admin.post(unknown, { reason: 'x', refundMinor: 0 })).status).toBe(404);
+    const body = { reason: 'x', refundMinor: 0, expectedRefundableMinor: 0 };
+    expect((await admin.post(unknown, body)).status).toBe(404);
   });
 });
 

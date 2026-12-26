@@ -22,23 +22,25 @@ export function CancelAction({
   const [isOpen, setOpen] = useState(false);
   const [refunded, setRefunded] = useState<number | null>(null);
   const [isChanged, setChanged] = useState(false);
-  // What had been given back when the API reported an earlier refund as confirmed.
-  const [reconciledFrom, setReconciledFrom] = useState<number | null>(null);
+  // Why the API would not act, and what had been given back when it said so.
+  const [stale, setStale] = useState<{ why: 'reconciled' | 'moved'; from: number } | null>(null);
   const outcome = useRef<HTMLParagraphElement>(null);
   const options = cancelOptionsFor(order, permissions);
   // The dialog hands focus back to the button; the button leaves when the refreshed order
   // arrives, and only then does focus move to the outcome.
-  const hasClosed = ((refunded !== null || isChanged) && !options) || reconciledFrom !== null;
+  const hasClosed = ((refunded !== null || isChanged) && !options) || stale !== null;
   useEffect(() => {
     if (hasClosed) outcome.current?.focus();
   }, [hasClosed]);
-  const gone = order.refundedMinor - (reconciledFrom ?? order.refundedMinor);
+  const gone = order.refundedMinor - (stale?.from ?? order.refundedMinor);
 
   return (
     <div className="mt-4 space-y-2">
-      {reconciledFrom !== null ? (
+      {stale ? (
         <p ref={outcome} role="status" tabIndex={-1} className="text-sm font-bold">
-          {refundConfirmedText(gone > 0 ? formatMoney(gone, 'AED', 'en') : undefined)}
+          {stale.why === 'moved'
+            ? words.refundableMoved
+            : refundConfirmedText(gone > 0 ? formatMoney(gone, 'AED', 'en') : undefined)}
         </p>
       ) : null}
       {refunded !== null || isChanged ? (
@@ -55,7 +57,7 @@ export function CancelAction({
           className="w-full text-danger"
           onClick={() => {
             setChanged(false);
-            setReconciledFrom(null);
+            setStale(null);
             setOpen(true);
           }}
         >
@@ -72,9 +74,9 @@ export function CancelAction({
             setRefunded(refundMinor);
             onCancelled();
           }}
-          onReconciled={() => {
+          onStale={(why) => {
             setOpen(false);
-            setReconciledFrom(order.refundedMinor);
+            setStale({ why, from: order.refundedMinor });
             onCancelled();
           }}
           onBookingChanged={() => {

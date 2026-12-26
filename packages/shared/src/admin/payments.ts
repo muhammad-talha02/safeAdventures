@@ -78,7 +78,12 @@ export type PaymentList = z.infer<typeof paymentListSchema>;
  * Why the API refuses a refund. Either way this request sent nothing; `refund_reconciled` means an
  * earlier one has just been found to have gone.
  */
-export const REFUND_REFUSALS = ['over_refundable', 'provider_failed', 'refund_reconciled'] as const;
+export const REFUND_REFUSALS = [
+  'over_refundable',
+  'provider_failed',
+  'refund_reconciled',
+  'refundable_changed',
+] as const;
 export type RefundRefusal = (typeof REFUND_REFUSALS)[number];
 
 /** `POST /v1/admin/orders/:id/refunds` */
@@ -88,6 +93,8 @@ export const refundRequestSchema = z
     reason: z.string().trim().min(1).max(500),
     /** Made once per refund dialog, so a repeated request cannot refund twice. */
     idempotencyKey: z.string().uuid(),
+    /** What the dialog showed could be refunded; if it has moved, staff are asked again. */
+    expectedRefundableMinor: amountMinorSchema,
   })
   .strict();
 export type RefundRequest = z.infer<typeof refundRequestSchema>;

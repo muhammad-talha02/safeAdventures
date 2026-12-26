@@ -38,6 +38,7 @@ test('a part refund adds a refund row and marks the payment', async () => {
   const api = client();
   const row = await paidRow(api);
   const result = await api.refund(row.orderId, {
+    expectedRefundableMinor: row.refundableMinor,
     amountMinor: 1000,
     reason: 'Late pickup',
     idempotencyKey: KEY,
@@ -54,7 +55,8 @@ test('a part refund adds a refund row and marks the payment', async () => {
 test('the same request twice refunds once', async () => {
   const api = client();
   const row = await paidRow(api);
-  const request = { amountMinor: 1000, reason: 'x', idempotencyKey: KEY };
+  const expectedRefundableMinor = row.refundableMinor;
+  const request = { amountMinor: 1000, reason: 'x', idempotencyKey: KEY, expectedRefundableMinor };
   const first = await api.refund(row.orderId, request);
   assert.deepEqual(await api.refund(row.orderId, request), first);
 });
@@ -62,7 +64,12 @@ test('the same request twice refunds once', async () => {
 test('refunds never pass what was paid, and a failed provider changes nothing', async () => {
   const api = client();
   const row = await paidRow(api);
-  const tooMuch = { amountMinor: row.amountMinor + 1, reason: 'x', idempotencyKey: KEY };
+  const tooMuch = {
+    amountMinor: row.amountMinor + 1,
+    reason: 'x',
+    idempotencyKey: KEY,
+    expectedRefundableMinor: row.refundableMinor,
+  };
   assert.deepEqual(await api.refund(row.orderId, tooMuch), {
     ok: false,
     error: 'refused',
@@ -72,6 +79,7 @@ test('refunds never pass what was paid, and a failed provider changes nothing', 
   const before = await list(down);
   const other = await paidRow(down);
   const failedRefund = await down.refund(other.orderId, {
+    expectedRefundableMinor: other.refundableMinor,
     amountMinor: 100,
     reason: 'x',
     idempotencyKey: KEY,
@@ -93,7 +101,8 @@ test('the export holds every matching row with its VAT, safely quoted', async ()
 test('two clicks at once refund once', async () => {
   const api = client();
   const row = await paidRow(api);
-  const request = { amountMinor: 1000, reason: 'x', idempotencyKey: KEY };
+  const expectedRefundableMinor = row.refundableMinor;
+  const request = { amountMinor: 1000, reason: 'x', idempotencyKey: KEY, expectedRefundableMinor };
   await Promise.all([api.refund(row.orderId, request), api.refund(row.orderId, request)]);
   const refunds = (await list(api, { type: 'refund', pageSize: 100 })).items;
   assert.equal(refunds.filter((entry) => entry.orderId === row.orderId).length, 1);
@@ -103,7 +112,13 @@ test('each payment says what is left to refund; money not yet taken has nothing'
   const api = client();
   const row = await paidRow(api);
   assert.equal(row.refundableMinor, row.amountMinor);
-  await api.refund(row.orderId, { amountMinor: 1000, reason: 'x', idempotencyKey: KEY });
+  const expectedRefundableMinor = row.refundableMinor;
+  await api.refund(row.orderId, {
+    amountMinor: 1000,
+    reason: 'x',
+    idempotencyKey: KEY,
+    expectedRefundableMinor,
+  });
   const items = (await list(api, { pageSize: 100 })).items;
   const after = items.find((entry) => entry.id === row.id);
   assert.equal(after?.refundableMinor, row.amountMinor - 1000);
@@ -141,4 +156,16 @@ test('a booking can be looked up by its reference', async () => {
 test('the forced empty state lists nothing', async () => {
   const api = createMockPaymentsClient({ delayMs: 0, scenario: () => 'empty' });
   assert.equal((await list(api)).total, 0);
+});
+
+test('a refund made against a figure that has moved is refused', async () => {
+  const api = client();
+  const row = await paidRow(api);
+  const result = await api.refund(row.orderId, {
+    amountMinor: 100,
+    reason: 'x',
+    idempotencyKey: KEY,
+    expectedRefundableMinor: row.refundableMinor - 1,
+  });
+  assert.deepEqual(result, { ok: false, error: 'refused', reason: 'refundable_changed' });
 });

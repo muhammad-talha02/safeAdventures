@@ -14,6 +14,8 @@ export const cancelOrderRequestSchema = z
   .object({
     reason: z.string().trim().min(1).max(500),
     refundMinor: amountMinorSchema,
+    /** What the dialog showed could be refunded; if it has moved, staff are asked again. */
+    expectedRefundableMinor: amountMinorSchema,
   })
   .strict();
 export type CancelOrderRequest = z.infer<typeof cancelOrderRequestSchema>;
@@ -27,6 +29,8 @@ export const CANCEL_REFUSALS = [
   'provider_failed',
   /** An earlier refund has just been confirmed: nothing new was sent. */
   'refund_reconciled',
+  /** The refundable amount is not what the dialog showed: nothing was done. */
+  'refundable_changed',
 ] as const;
 export type CancelRefusal = (typeof CANCEL_REFUSALS)[number];
 

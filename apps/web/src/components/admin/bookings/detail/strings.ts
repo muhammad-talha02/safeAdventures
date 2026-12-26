@@ -95,6 +95,8 @@ export const detailStrings = {
     provider_failed:
       'The payment provider did not send the refund. Nothing was changed. You can try again.',
   },
+  refundableMoved:
+    'The amount that can be refunded has changed. Nothing was done. Check the new figures and try again.',
   bookingChanged:
     'The booking changed while you were cancelling it, so this attempt cancelled nothing. It is shown here as it is now.',
   resend: 'Resend voucher',

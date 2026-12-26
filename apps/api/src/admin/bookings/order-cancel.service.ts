@@ -16,7 +16,7 @@ export class OrderCancelService {
 
   async cancel(
     orderId: string,
-    { reason, refundMinor }: CancelOrderRequest,
+    { reason, refundMinor, expectedRefundableMinor }: CancelOrderRequest,
     staff: StaffMember,
   ): Promise<CancelOrderResponse> {
     // Cancelling is one permission; giving money back is another.
@@ -26,7 +26,7 @@ export class OrderCancelService {
     const before = (await this.orders.order(orderId))?.status;
     return this.cancellations.cancelByStaff(
       orderId,
-      { reason, refundMinor, actorId: staff.id },
+      { reason, refundMinor, expectedRefundableMinor, actorId: staff.id },
       (session, outcome) =>
         this.audit.record(
           {

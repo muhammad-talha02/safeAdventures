@@ -29,6 +29,21 @@ export class OrderRefundRepository {
       .lean();
   }
 
+  /** Every payment of the order and what has gone back: what can still be refunded. */
+  async moneyOf(orderId: string) {
+    const [payments, order] = await Promise.all([
+      this.payments.find({ orderId }).select('status amountMinor').lean(),
+      this.orders.findById(orderId).select('refundedMinor').lean(),
+    ]);
+    return { payments, refundedMinor: order?.refundedMinor ?? 0 };
+  }
+
+  /** Whether this very request has already gone through. */
+  async isDone(orderId: string, idempotencyKey: string): Promise<boolean> {
+    const done = { orderId, idempotencyKey, status: 'succeeded' };
+    return (await this.refunds.exists(done)) !== null;
+  }
+
   /** The payment a request of this key already went to. */
   async paymentUnder(idempotencyKey: string): Promise<string | undefined> {
     const entry = await this.refunds.findOne({ idempotencyKey }).select('paymentId').lean();

@@ -143,8 +143,20 @@ const ask = (amountMinor: number, change: object = {}) => ({
   idempotencyKey: randomUUID(),
   ...change,
 });
-const refund = (orderId: string, body: object, browser = admin) =>
-  browser.post(`/admin/orders/${orderId}/refunds`, body);
+async function refundableOf(orderId: string) {
+  const order = await model<Order>(Order.name)
+    .findById(orderId)
+    .lean()
+    .catch(() => null);
+  const pending = await model<Refund>(Refund.name).find({ orderId, status: 'pending' }).lean();
+  const held = pending.reduce((sum, entry) => sum + entry.amountMinor, 0);
+  return order ? Math.max(0, order.totals.totalMinor - order.refundedMinor - held) : 0;
+}
+const refund = async (orderId: string, body: object, browser = admin) =>
+  browser.post(`/admin/orders/${orderId}/refunds`, {
+    expectedRefundableMinor: await refundableOf(orderId),
+    ...body,
+  });
 const stored = async (orderId: string) => {
   const order = await model<Order>(Order.name).findById(orderId).lean();
   return { status: order!.status, refunded: order!.refundedMinor };
@@ -244,7 +256,7 @@ describe('POST /admin/orders/:id/refunds', () => {
       { status: 'due', provider: 'pay_on_arrival' },
     );
 
-    const reply = await refund(order.id, ask(100));
+    const reply = await refund(order.id, ask(100, { expectedRefundableMinor: 0 }));
 
     expect([reply.status, reply.body.code]).toEqual([409, 'OVER_REFUNDABLE']);
     expect(await model<Refund>(Refund.name).countDocuments({ orderId: order.id })).toBe(0);
@@ -391,7 +403,8 @@ describe('a refund Stripe neither confirmed nor listed', () => {
 
   it('is written off only after Stripe has had time, and nothing is sent until then', async () => {
     const order = await paidOrder();
-    const body = ask(300);
+    // The dialog showed the whole total; written off, the entry leaves it as it was.
+    const body = ask(300, { expectedRefundableMinor: order.total });
     mockStripe.isTimingOut = true;
     const first = await refund(order.id, body);
     mockStripe.isTimingOut = false;
@@ -414,5 +427,50 @@ describe('a refund Stripe neither confirmed nor listed', () => {
 
     expect([reply.status, reply.body.code]).toEqual([409, 'PROVIDER_FAILED']);
     expect(await statuses(order.id)).toEqual(['failed']);
+  });
+});
+
+describe('the figure the dialog showed (B58b)', () => {
+  it('is checked: a refund made meanwhile refuses this one, and nothing is sent', async () => {
+    const order = await paidOrder();
+    await refund(order.id, ask(1000));
+
+    const stale = await refund(order.id, ask(500, { expectedRefundableMinor: order.total }));
+
+    expect([stale.status, stale.body.code]).toEqual([409, 'REFUNDABLE_CHANGED']);
+    expect(sentMinor()).toBe(1000);
+  });
+
+  it('does not stop the repeat of a request that already went through', async () => {
+    const order = await paidOrder();
+    const body = ask(1000, { expectedRefundableMinor: order.total });
+
+    await refund(order.id, body);
+    const again = await refund(order.id, body);
+
+    expect(again.status).toBe(201);
+    expect(sentMinor()).toBe(1000);
+  });
+
+  it('is required', async () => {
+    const order = await paidOrder();
+
+    const reply = await admin.post(`/admin/orders/${order.id}/refunds`, ask(500));
+
+    expect(reply.status).toBe(400);
+  });
+
+  it('is checked on a staff cancel too', async () => {
+    const order = await paidOrder();
+    await refund(order.id, ask(1000));
+
+    const reply = await admin.post(`/admin/orders/${order.id}/cancel`, {
+      reason: 'Weather',
+      refundMinor: 500,
+      expectedRefundableMinor: order.total,
+    });
+
+    expect([reply.status, reply.body.code]).toEqual([409, 'REFUNDABLE_CHANGED']);
+    expect(await stored(order.id)).toEqual({ status: 'confirmed', refunded: 1000 });
   });
 });

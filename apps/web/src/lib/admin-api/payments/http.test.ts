@@ -21,6 +21,7 @@ afterEach(() => {
 const client = createHttpPaymentsClient();
 const refund = {
   amountMinor: 500,
+  expectedRefundableMinor: 900,
   reason: 'Late pickup',
   idempotencyKey: '3b241101-e2bb-4255-8caf-4136c566a962',
 };

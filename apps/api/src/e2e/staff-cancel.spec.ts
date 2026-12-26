@@ -36,6 +36,9 @@ beforeEach(() => {
   stripeHas.mockReset().mockResolvedValue(true);
 });
 
+/** What the dialog of the last booking made would show: all of it, until something goes back. */
+let shownMinor = 0;
+
 async function booking({ isPaid = true } = {}) {
   day += 1;
   const browser = new Client(t.base);
@@ -48,12 +51,14 @@ async function booking({ isPaid = true } = {}) {
   if (isPaid) await browser.post('/payments/dev/confirm', { paymentId: started.body.payment.id });
   const order = await model<Order>(Order.name).findById(started.body.orderId).lean();
   const id = started.body.orderId as string;
+  shownMinor = order!.totals.totalMinor;
   return { id, reference: order!.reference, total: order!.totals.totalMinor, seat };
 }
 
-const request = (refundMinor: number): StaffCancel => ({
+const request = (refundMinor: number, expectedRefundableMinor = shownMinor): StaffCancel => ({
   reason: 'Sandstorm',
   refundMinor,
+  expectedRefundableMinor,
   actorId: 'staff-1',
 });
 
@@ -158,7 +163,8 @@ describe('staff cancel', () => {
       'audit unavailable',
     );
     expect(await stateOf(order)).toMatchObject({ status: 'confirmed', ledger: [order.total] });
-    await service().cancelByStaff(order.id, request(order.total), record);
+    // Read again, the dialog shows nothing left to give back.
+    await service().cancelByStaff(order.id, request(0, 0), record);
 
     expect(await stateOf(order)).toMatchObject({
       status: 'refunded',
@@ -191,29 +197,38 @@ describe('a cancel retried after the database failed', () => {
     return { order, half };
   }
 
-  it('sends only the difference up to what staff now ask', async () => {
+  it('refuses the old dialog, whose figure no longer holds', async () => {
     const { order, half } = await halfSent();
 
-    const outcome = await service().cancelByStaff(order.id, request(order.total), record);
+    await expect(service().cancelByStaff(order.id, request(order.total), record)).rejects.toThrow(
+      'REFUNDABLE_CHANGED',
+    );
+
+    expect(await stateOf(order)).toMatchObject({ status: 'confirmed', ledger: [half] });
+  });
+
+  it('sends what staff ask for from the figure they were shown', async () => {
+    const { order, half } = await halfSent();
+    const left = order.total - half;
+
+    const outcome = await service().cancelByStaff(order.id, request(left, left), record);
 
     expect(outcome).toEqual({ status: 'refunded', refundMinor: order.total });
     expect(await stateOf(order)).toMatchObject({
-      status: 'refunded',
       refunded: order.total,
       booked: 0,
-      ledger: [half, order.total - half],
+      ledger: [half, left],
     });
-    expect(provider).toHaveBeenCalledTimes(2);
     expect(provider).toHaveBeenLastCalledWith(
       expect.any(String),
-      expect.objectContaining({ amountMinor: order.total - half, recordedMinor: half }),
+      expect.objectContaining({ amountMinor: left, recordedMinor: half }),
     );
   });
 
-  it.each([1, 2])('sends nothing when staff now ask for 1/%i of what was sent', async (part) => {
+  it('sends nothing more when staff now keep the rest', async () => {
     const { order, half } = await halfSent();
 
-    const outcome = await service().cancelByStaff(order.id, request(half / part), record);
+    const outcome = await service().cancelByStaff(order.id, request(0, order.total - half), record);
 
     expect(outcome).toEqual({ status: 'refunded', refundMinor: half });
     expect(await stateOf(order)).toMatchObject({ refunded: half, ledger: [half] });
