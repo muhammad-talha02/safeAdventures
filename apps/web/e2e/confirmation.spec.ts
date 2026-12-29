@@ -120,6 +120,18 @@ for (const locale of locales) {
       expect(await page.locator('html').getAttribute('dir')).toBe(locale === 'ar' ? 'rtl' : 'ltr');
     });
 
+    test('a long email address wraps instead of widening the page', async ({ page }) => {
+      const email = 'alexandra.konstantinopoulou.travel@exampleholidays.co.uk';
+      await open(
+        page,
+        locale,
+        order({ email, contact: { name: 'Alexandra K', email, phone: '+447700900418' } }),
+        email,
+      );
+      await expect(page.getByText(email).first()).toBeVisible();
+      await assertNoOverflow(page, `confirmation ${locale} long email`);
+    });
+
     test('paid online shows Paid and VAT, never a card line; the voucher email is not claimed', async ({
       page,
     }) => {
