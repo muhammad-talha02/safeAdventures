@@ -9,18 +9,19 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      # The pnpm version comes from packageManager in package.json.
       - uses: pnpm/action-setup@v4
-        with:
-          version: 12
       - uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - run: pnpm lint
-      - run: pnpm typecheck
-      - run: pnpm test
-      - run: pnpm build
+      # Each workspace package runs in dependency order, one at a time; this is
+      # the same sequence used to validate releases locally.
+      - run: pnpm -r --workspace-concurrency=1 build
+      - run: pnpm -r --workspace-concurrency=1 lint
+      - run: pnpm -r --workspace-concurrency=1 typecheck
+      - run: pnpm -r --workspace-concurrency=1 test
 
   e2e:
     runs-on: ubuntu-latest
@@ -28,9 +29,8 @@ jobs:
     continue-on-error: true
     steps:
       - uses: actions/checkout@v4
+      # The pnpm version comes from packageManager in package.json.
       - uses: pnpm/action-setup@v4
-        with:
-          version: 12
       - uses: actions/setup-node@v4
         with:
           node-version: 22
