@@ -9,15 +9,54 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      # The pnpm version comes from packageManager in package.json.
       - uses: pnpm/action-setup@v4
-        with:
-          version: 12
       - uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - run: pnpm lint
-      - run: pnpm typecheck
-      - run: pnpm test
-      - run: pnpm build
+      # Each workspace package runs in dependency order, one at a time; this is
+      # the same sequence used to validate releases locally.
+      - run: pnpm -r --workspace-concurrency=1 build
+      - run: pnpm -r --workspace-concurrency=1 lint
+      - run: pnpm -r --workspace-concurrency=1 typecheck
+      - run: pnpm -r --workspace-concurrency=1 test
+
+  e2e:
+    runs-on: ubuntu-latest
+    # Allowed to fail until M1 (new shell) is complete; then make it required.
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      # The pnpm version comes from packageManager in package.json.
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm -r --workspace-concurrency=1 build
+      - run: pnpm --filter @safeadventures/web e2e:install
+      # The suite runs against the real API with an in-memory MongoDB, the same
+      # way releases are validated locally.
+      - name: Start the API
+        working-directory: apps/api
+        env:
+          MONGO_MEMORY: 'true'
+          THROTTLE_LIMIT: '10000'
+        run: |
+          nohup node dist/main.js > "$RUNNER_TEMP/api.log" 2>&1 &
+          for attempt in $(seq 1 60); do
+            curl -sf http://localhost:4000/v1/health > /dev/null && exit 0
+            sleep 2
+          done
+          cat "$RUNNER_TEMP/api.log"
+          exit 1
+      - name: Run the e2e suite
+        env:
+          E2E_API: '1'
+        run: pnpm --filter @safeadventures/web e2e
+      - name: API log
+        if: failure()
+        run: cat "$RUNNER_TEMP/api.log"
