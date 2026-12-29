@@ -3,13 +3,13 @@ import { getModelToken } from '@nestjs/mongoose';
 import { cancelOrderResponseSchema, orderDetailSchema } from '@safeadventures/shared';
 import type { Model } from 'mongoose';
 import { AuditLog, Order, User } from '../schemas';
-import { ADMIN, Client, TestApp, contact, nextWeekday, startApp } from './harness';
+import { ADMIN, Client, TestApp, contact, weekdaySequence, startApp } from './harness';
 
 jest.setTimeout(120_000);
 
 let t: TestApp;
 let admin: Client;
-let day = 2;
+const freshDate = weekdaySequence();
 const model = <Row>(name: string) => t.app.get<Model<Row>>(getModelToken(name));
 
 beforeAll(async () => {
@@ -30,19 +30,18 @@ const setRole = (staffRole: string) =>
 afterEach(() => setRole('owner'));
 
 async function paidBooking() {
-  day += 1;
   const browser = new Client(t.base);
   const tour = (await browser.get('/catalog/products/buggy-1000cc-two-seat')).body;
+  const date = freshDate();
   await browser.post('/cart/items', {
     productId: tour.id,
     variantId: tour.variants[0].id,
-    date: nextWeekday(day),
+    date,
     slot: '08:00',
     pax: { adult: 2, child: 0, infant: 0 },
     addons: [],
   });
-  day += 1;
-  const started = await browser.post('/checkout/start', contact(`staff${day}@example.test`));
+  const started = await browser.post('/checkout/start', contact(`staff-${date}@example.test`));
   await browser.post('/payments/dev/confirm', { paymentId: started.body.payment.id });
   return started.body.orderId as string;
 }

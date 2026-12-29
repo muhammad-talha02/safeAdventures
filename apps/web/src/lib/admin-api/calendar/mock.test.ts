@@ -16,6 +16,7 @@ const tour = first;
 const client = () => createMockCalendarClient({ delayMs: 0, scenario: () => 'normal' });
 /** Always ahead: days before today cannot be changed. */
 const DATE = `${new Date().getUTCFullYear() + 1}-01-09`;
+const NEXT_DATE = DATE.replace(/09$/, '10');
 
 async function dayOf(api: ReturnType<typeof client>, date = DATE) {
   const result = await api.month({ productId: tour.id, month: date.slice(0, 7) });
@@ -97,7 +98,7 @@ test('closing days lists the bookings on them and cancels none', async () => {
   const result = await api.closeDays({
     productId: tour.id,
     from: DATE,
-    to: '2027-01-10',
+    to: NEXT_DATE,
     reason: 'Storm',
   });
   assert.ok(result.ok);

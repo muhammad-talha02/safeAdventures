@@ -5,7 +5,7 @@ import { AuditRepository } from '../admin/platform/audit.repository';
 import { isRefundSent, sendRefund } from '../commerce/stripe-refunds';
 import { CancelService, type StaffCancel } from '../commerce/cancel.service';
 import { Inventory, Order, Payment, Refund } from '../schemas';
-import { Client, TestApp, contact, nextWeekday, startApp } from './harness';
+import { Client, TestApp, contact, weekdaySequence, startApp } from './harness';
 
 jest.mock('../commerce/stripe-refunds', () => ({
   sendRefund: jest.fn(),
@@ -17,7 +17,7 @@ const stripeHas = jest.mocked(isRefundSent);
 jest.setTimeout(120_000);
 
 let t: TestApp;
-let day = 2;
+const freshDate = weekdaySequence();
 const model = <Row>(name: string) => t.app.get<Model<Row>>(getModelToken(name));
 const service = () => t.app.get(CancelService);
 const record = jest.fn<Promise<void>, unknown[]>();
@@ -40,14 +40,15 @@ beforeEach(() => {
 let shownMinor = 0;
 
 async function booking({ isPaid = true } = {}) {
-  day += 1;
   const browser = new Client(t.base);
   const tour = (await browser.get('/catalog/products/buggy-1000cc-two-seat')).body;
-  const seat = { variantId: tour.variants[0].id, date: nextWeekday(day), slot: '08:00' };
-  day = Math.max(day, 2) + 1;
+  const seat = { variantId: tour.variants[0].id, date: freshDate(), slot: '08:00' };
   const pax = { adult: 2, child: 0, infant: 0 };
   await browser.post('/cart/items', { productId: tour.id, ...seat, pax, addons: [] });
-  const started = await browser.post('/checkout/start', contact(`cancel${day}@example.test`));
+  const started = await browser.post(
+    '/checkout/start',
+    contact(`cancel-${seat.date}@example.test`),
+  );
   if (isPaid) await browser.post('/payments/dev/confirm', { paymentId: started.body.payment.id });
   const order = await model<Order>(Order.name).findById(started.body.orderId).lean();
   const id = started.body.orderId as string;

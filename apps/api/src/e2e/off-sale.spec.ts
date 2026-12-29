@@ -2,7 +2,7 @@
 import { getModelToken } from '@nestjs/mongoose';
 import type { Model } from 'mongoose';
 import { Addon, Inventory, Product, Variant } from '../schemas';
-import { Client, TestApp, contact, nextWeekday, startApp } from './harness';
+import { Client, TestApp, contact, weekdaySequence, startApp } from './harness';
 
 jest.setTimeout(120_000);
 
@@ -15,7 +15,7 @@ interface Detail {
 }
 
 let t: TestApp;
-let day = 2;
+const freshDate = weekdaySequence();
 const model = <Row>(name: string) => t.app.get<Model<Row>>(getModelToken(name));
 const detail = async () =>
   (await new Client(t.base).get(`/catalog/products/${SLUG}`)).body as Detail;
@@ -42,11 +42,10 @@ const switchOff = async (name: string, id: string) => {
 async function selection(withAddon = false) {
   const tour = await detail();
   const variant = tour.variants[0]!;
-  day += 1;
   return {
     productId: tour.id,
     variantId: variant.id,
-    date: nextWeekday(day),
+    date: freshDate(),
     slot: variant.slots[0]!,
     pax: { adult: 2, child: 0, infant: 0 },
     addons: withAddon ? [{ id: tour.addons[0]!.id, qty: 1 }] : [],

@@ -178,6 +178,21 @@ export function nextWeekday(minAhead = 2): string {
   }
 }
 
+/**
+ * Weekdays that are never repeated, for tests that need a departure to themselves. Counting up
+ * `nextWeekday(n)` does not give that: over a weekend several `n` answer the same date.
+ */
+export function weekdaySequence(): () => string {
+  let ahead = 2;
+  let last = '';
+  return () => {
+    do ahead += 1;
+    while (nextWeekday(ahead) <= last);
+    last = nextWeekday(ahead);
+    return last;
+  };
+}
+
 /** Friday or Saturday, at least `minAhead` days out. */
 export function nextWeekend(minAhead = 2): string {
   for (let i = minAhead; ; i += 1) {
