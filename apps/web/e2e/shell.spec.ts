@@ -128,9 +128,9 @@ for (const locale of locales) {
       const style = getComputedStyle(document.body);
       return { family: style.fontFamily, color: style.color };
     });
-    // next/font renames families (e.g. "__Plus_Jakarta_Sans_ab12"), so match loosely.
+    // next/font names the family after its variable (e.g. "plusJakartaSans"), so match loosely.
     expect(body.family.split(',')[0]).toMatch(
-      locale === 'ar' ? /IBM[ _]Plex[ _]Sans[ _]Arabic/i : /Plus[ _]Jakarta[ _]Sans/i,
+      locale === 'ar' ? /IBM[ _]?Plex[ _]?Sans[ _]?Arabic/i : /Plus[ _]?Jakarta[ _]?Sans/i,
     );
     expect(body.family).not.toMatch(/Anton|Bebas|Poppins/i);
     expect(norm(body.color)).toBe(rgb('#102a2c'));
@@ -139,6 +139,9 @@ for (const locale of locales) {
       rgb('#bf5322'),
     );
     expect(fontRequests.join('\n')).not.toMatch(/anton|bebas|poppins/i);
+    // The fonts ship with the site: none comes from Google or any other host.
+    expect(fontRequests.length).toBeGreaterThan(0);
+    for (const url of fontRequests) expect(new URL(url).origin).toBe(new URL(page.url()).origin);
     // Preloader is gone.
     expect(await page.evaluate(() => sessionStorage.getItem('sa_loaded'))).toBeNull();
   });
