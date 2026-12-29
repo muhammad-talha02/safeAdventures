@@ -267,3 +267,9 @@ Confirmed by the owner (relayed by the coordinator, 2026-12-26):
 ## 12. Not verifiable here
 
 Real Stripe refunds (no test keys), SMTP delivery, Redis queue, the proxy's forwarded address on Vercel.
+
+## 13. Known issues
+
+| #   | Severity                  | Issue                                                                                                      | Repro                                                                                                                                                                                                       |
+| --- | ------------------------- | ---------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| K1  | S4, not a release blocker | `admin-assets` spec "refuses more than 3 MB" answered 500 instead of 4xx in 2 full API runs. Cause unknown | Seen only with the clock faked inside the test process (full suite). Not on the real clock, 0 of 25 runs alone, 144 live oversized uploads all 400, and a full rerun passed (Tester, 2026-12-29, `e9776e8`) |
