@@ -42,8 +42,9 @@ jobs:
           node-version: 22
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      # The web app is built by the test runner itself; only the API and what it needs here.
-      - run: pnpm --filter @safeadventures/shared --filter @safeadventures/api build
+      # The web app is built by the test runner itself; here only the API and the packages
+      # it depends on ("api..." selects them all).
+      - run: pnpm --filter "@safeadventures/api..." build
       - run: pnpm --filter @safeadventures/web e2e:install
       # The suite runs against the real API with an in-memory MongoDB, the same
       # way releases are validated locally.
