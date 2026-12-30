@@ -27,6 +27,12 @@ jobs:
     runs-on: ubuntu-latest
     # Allowed to fail until M1 (new shell) is complete; then make it required.
     continue-on-error: true
+    # The suite is split over four machines so it finishes in about a quarter of the time.
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    name: e2e (${{ matrix.shard }}/4)
     steps:
       - uses: actions/checkout@v4
       # The pnpm version comes from packageManager in package.json.
@@ -36,7 +42,29 @@ jobs:
           node-version: 22
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - run: pnpm --filter @safeadventures/shared build
+      # The web app is built by the test runner itself; here only the API and the packages
+      # it depends on ("api..." selects them all).
+      - run: pnpm --filter "@safeadventures/api..." build
       - run: pnpm --filter @safeadventures/web e2e:install
-      # @api tests are skipped because E2E_API is not set.
-      - run: pnpm --filter @safeadventures/web e2e
+      # The suite runs against the real API with an in-memory MongoDB, the same
+      # way releases are validated locally.
+      - name: Start the API
+        working-directory: apps/api
+        env:
+          MONGO_MEMORY: 'true'
+          THROTTLE_LIMIT: '10000'
+        run: |
+          nohup node dist/main.js > "$RUNNER_TEMP/api.log" 2>&1 &
+          for attempt in $(seq 1 60); do
+            curl -sf http://localhost:4000/v1/health > /dev/null && exit 0
+            sleep 2
+          done
+          cat "$RUNNER_TEMP/api.log"
+          exit 1
+      - name: Run the e2e suite
+        env:
+          E2E_API: '1'
+        run: pnpm --filter @safeadventures/web e2e --shard=${{ matrix.shard }}/4
+      - name: API log
+        if: failure()
+        run: cat "$RUNNER_TEMP/api.log"

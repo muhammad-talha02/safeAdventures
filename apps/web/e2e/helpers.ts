@@ -108,8 +108,13 @@ export function collectConsoleErrors(page: Page) {
     new URL(url).origin === new URL(page.url() || 'http://x').origin ||
     url.startsWith(process.env.E2E_BASE_URL ?? 'http://localhost:3100');
   page.on('requestfailed', (request) => {
-    if (!/\/v1\//.test(request.url()) && sameOrigin(request.url()))
-      errors.push(`requestfailed ${request.url()}`);
+    if (/\/v1\//.test(request.url()) || !sameOrigin(request.url())) return;
+    const reason = request.failure()?.errorText ?? 'unknown';
+    // Next.js fetches linked pages (`?_rsc=`) ahead of time and the browser cancels those
+    // requests when the page moves on; on slower machines that happens often. A cancelled
+    // prefetch is not a failure. Anything else is reported with its reason.
+    if (reason === 'net::ERR_ABORTED' && new URL(request.url()).searchParams.has('_rsc')) return;
+    errors.push(`requestfailed ${request.url()} (${reason})`);
   });
   page.on('response', (response) => {
     if (response.status() >= 400 && !/\/v1\//.test(response.url()) && sameOrigin(response.url()))

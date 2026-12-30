@@ -1,4 +1,4 @@
-import { IBM_Plex_Sans_Arabic, Plus_Jakarta_Sans } from 'next/font/google';
+import localFont from 'next/font/local';
 import { NextIntlClientProvider } from 'next-intl';
 import { getMessages, getTranslations, setRequestLocale } from 'next-intl/server';
 import { notFound } from 'next/navigation';
@@ -17,15 +17,62 @@ import { SiteSettingsProvider } from '@/components/site-settings';
 import { getSiteSettings } from '@/lib/site';
 import '../globals.css';
 
-const sans = Plus_Jakarta_Sans({
-  subsets: ['latin'],
-  weight: ['400', '500', '600', '700', '800'],
+// Fonts ship with the app (src/fonts, SIL Open Font License), so a build never depends on
+// downloading them from Google.
+const plusJakartaSans = localFont({
+  src: [
+    {
+      path: '../../fonts/plus-jakarta-sans-latin-400-normal.woff2',
+      weight: '400',
+      style: 'normal',
+    },
+    {
+      path: '../../fonts/plus-jakarta-sans-latin-500-normal.woff2',
+      weight: '500',
+      style: 'normal',
+    },
+    {
+      path: '../../fonts/plus-jakarta-sans-latin-600-normal.woff2',
+      weight: '600',
+      style: 'normal',
+    },
+    {
+      path: '../../fonts/plus-jakarta-sans-latin-700-normal.woff2',
+      weight: '700',
+      style: 'normal',
+    },
+    {
+      path: '../../fonts/plus-jakarta-sans-latin-800-normal.woff2',
+      weight: '800',
+      style: 'normal',
+    },
+  ],
   variable: '--font-sans',
   display: 'swap',
 });
-const arabic = IBM_Plex_Sans_Arabic({
-  subsets: ['arabic'],
-  weight: ['400', '500', '600', '700'],
+const ibmPlexSansArabic = localFont({
+  src: [
+    {
+      path: '../../fonts/ibm-plex-sans-arabic-arabic-400-normal.woff2',
+      weight: '400',
+      style: 'normal',
+    },
+    {
+      path: '../../fonts/ibm-plex-sans-arabic-arabic-500-normal.woff2',
+      weight: '500',
+      style: 'normal',
+    },
+    {
+      path: '../../fonts/ibm-plex-sans-arabic-arabic-600-normal.woff2',
+      weight: '600',
+      style: 'normal',
+    },
+    {
+      path: '../../fonts/ibm-plex-sans-arabic-arabic-700-normal.woff2',
+      weight: '700',
+      style: 'normal',
+    },
+  ],
   variable: '--font-arabic',
   display: 'swap',
 });
@@ -67,7 +114,7 @@ export default async function LocaleLayout({
     <html
       lang={locale}
       dir={locale === 'ar' ? 'rtl' : 'ltr'}
-      className={`${sans.variable} ${arabic.variable}`}
+      className={`${plusJakartaSans.variable} ${ibmPlexSansArabic.variable}`}
     >
       <body>
         <NextIntlClientProvider messages={messages}>

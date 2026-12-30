@@ -36,7 +36,8 @@ export function OrderHero({
           ? t('refunded')
           : t('failed');
   const email_ = (
-    <b className="font-bold text-ink" dir="ltr">
+    // An email has no spaces: let it break anywhere so a long one never widens the page.
+    <b className="font-bold text-ink [overflow-wrap:anywhere]" dir="ltr">
       {email}
     </b>
   );

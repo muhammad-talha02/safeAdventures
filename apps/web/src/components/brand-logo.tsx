@@ -48,12 +48,13 @@ export function BrandLogo({
 }) {
   const s = SIZES[size];
   return (
-    <span className={cn('inline-flex items-center gap-3', className)} dir="ltr">
+    <span className={cn('inline-flex min-w-0 items-center gap-3', className)} dir="ltr">
       <BrandMark className={s.mark} />
-      <span className="flex flex-col gap-[5px] text-start">
+      {/* The text may shrink (ellipsis) so a wider font never pushes the page sideways. */}
+      <span className="flex min-w-0 flex-col gap-[5px] text-start">
         <span
           className={cn(
-            'font-extrabold leading-none tracking-[-0.01em]',
+            'truncate font-extrabold leading-none tracking-[-0.01em]',
             s.name,
             tone === 'light' ? 'text-white' : 'text-ink',
           )}
@@ -62,7 +63,7 @@ export function BrandLogo({
         </span>
         <span
           className={cn(
-            'font-bold uppercase leading-none',
+            'truncate font-bold uppercase leading-none',
             s.tag,
             tone === 'light' ? 'text-amber' : size === 'sm' ? 'text-teal' : 'text-ink-muted',
           )}
