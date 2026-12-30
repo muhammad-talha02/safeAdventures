@@ -1,8 +1,21 @@
 name: CI
 
+# A pull request is checked once, on the pull_request event. Before, every branch with a pull
+# request ran the whole suite twice for the same commit (push and pull_request).
 on:
   push:
+    branches: [main]
   pull_request:
+    # Text-only changes run nothing. main has no required checks, so such a pull request can still
+    # be merged. Every push to main is checked, whatever it changes.
+    paths-ignore:
+      - 'docs/**'
+      - '**/*.md'
+
+# A new push to a pull request cancels its run still in progress. Runs on main are never cancelled.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   check:
@@ -22,6 +35,47 @@ jobs:
       - run: pnpm -r --workspace-concurrency=1 lint
       - run: pnpm -r --workspace-concurrency=1 typecheck
       - run: pnpm -r --workspace-concurrency=1 test
+
+  # Vercel builds the web app through turbo, not with next build as the jobs above do. A preview
+  # with sample data failed there twice while every other check passed: turbo hid the opt-in
+  # variable, and the output went to a folder Vercel does not read. This job builds it the same way.
+  vercel-preview-build:
+    name: vercel preview build (sample data)
+    runs-on: ubuntu-latest
+    env:
+      TURBO_TELEMETRY_DISABLED: '1'
+    steps:
+      - uses: actions/checkout@v4
+      # The pnpm version comes from packageManager in package.json.
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      # The web service's buildCommand in vercel.json (pnpm turbo run build), with the Preview
+      # variables of a demo. turbo is run directly: under pnpm it may fail to start pnpm itself.
+      - name: Build like a Vercel preview
+        env:
+          NEXT_PUBLIC_ADMIN_DATA: mock
+          ADMIN_ALLOW_MOCK_BUILD: '1'
+          VERCEL: '1'
+          VERCEL_ENV: preview
+        run: ./node_modules/.bin/turbo run build --filter=@safeadventures/web
+      - name: The output is where Vercel reads it
+        run: test -f apps/web/.next/routes-manifest.json
+      - name: A production build still refuses sample data
+        env:
+          NEXT_PUBLIC_ADMIN_DATA: mock
+          ADMIN_ALLOW_MOCK_BUILD: '1'
+          VERCEL: '1'
+          VERCEL_ENV: production
+        run: |
+          if ./node_modules/.bin/turbo run build --filter=@safeadventures/web --force > "$RUNNER_TEMP/production.log" 2>&1; then
+            echo "A production build with sample data should have been refused."
+            exit 1
+          fi
+          grep -q 'is not allowed in a production build' "$RUNNER_TEMP/production.log"
 
   e2e:
     runs-on: ubuntu-latest

@@ -27,7 +27,8 @@ const servers = [
   {
     command: 'pnpm build && pnpm exec next start --port 3101',
     url: `${mockBaseURL}/en`,
-    env: { NEXT_PUBLIC_ADMIN_DATA: 'mock', ADMIN_ALLOW_MOCK_BUILD: '1' },
+    // E2E_SEPARATE_BUILD: this build goes to .next-mock, beside the normal build in .next.
+    env: { NEXT_PUBLIC_ADMIN_DATA: 'mock', ADMIN_ALLOW_MOCK_BUILD: '1', E2E_SEPARATE_BUILD: '1' },
     reuseExistingServer: true,
     timeout: 300_000,
   },

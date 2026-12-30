@@ -1,7 +1,12 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
-import { ADMIN_MODULES, assertMockDataAllowed, moduleSource } from './registry.ts';
+import {
+  ADMIN_MODULES,
+  assertMockDataAllowed,
+  mockBuildFolders,
+  moduleSource,
+} from './registry.ts';
 
 const production = { NODE_ENV: 'production', NEXT_PUBLIC_ADMIN_DATA: 'mock' };
 
@@ -92,4 +97,32 @@ test('turbo passes every variable the mock-data check reads to the build', () =>
     [],
   );
   assert.ok(needed.includes('ADMIN_ALLOW_MOCK_BUILD') && needed.includes('VERCEL_ENV'));
+});
+
+test('a Vercel preview with mock data builds where Vercel looks for it', () => {
+  // Vercel reads .next/routes-manifest.json, so a preview built into .next-mock failed to deploy.
+  const preview = {
+    NEXT_PUBLIC_ADMIN_DATA: 'mock',
+    ADMIN_ALLOW_MOCK_BUILD: '1',
+    VERCEL_ENV: 'preview',
+  };
+  assert.deepEqual(mockBuildFolders(preview), { distDir: '.next', tsconfigPath: 'tsconfig.json' });
+  assert.deepEqual(mockBuildFolders({}), { distDir: '.next', tsconfigPath: 'tsconfig.json' });
+});
+
+test('only the e2e mock build, run beside the normal one, keeps its own folder', () => {
+  const e2e = {
+    NEXT_PUBLIC_ADMIN_DATA: 'mock',
+    ADMIN_ALLOW_MOCK_BUILD: '1',
+    E2E_SEPARATE_BUILD: '1',
+  };
+  assert.deepEqual(mockBuildFolders(e2e), {
+    distDir: '.next-mock',
+    tsconfigPath: 'tsconfig.mock.json',
+  });
+  // The flag alone, without mock data, changes nothing.
+  assert.deepEqual(mockBuildFolders({ E2E_SEPARATE_BUILD: '1' }), {
+    distDir: '.next',
+    tsconfigPath: 'tsconfig.json',
+  });
 });
