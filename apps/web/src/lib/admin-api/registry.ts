@@ -51,3 +51,20 @@ export function assertMockDataAllowed(env: Record<string, string | undefined>): 
     'NEXT_PUBLIC_ADMIN_DATA=mock is not allowed in a production build. Unset it to build.',
   );
 }
+
+export interface BuildFolders {
+  distDir: '.next' | '.next-mock';
+  tsconfigPath: 'tsconfig.json' | 'tsconfig.mock.json';
+}
+
+/**
+ * Where a build writes its output. The e2e runs a mock and a normal build side by side, so only
+ * its mock build (E2E_SEPARATE_BUILD=1) keeps its own folder. Any other build, a Vercel preview
+ * with sample data included, writes to .next, where the host looks for it.
+ */
+export function mockBuildFolders(env: Record<string, string | undefined>): BuildFolders {
+  const separate = env.NEXT_PUBLIC_ADMIN_DATA === 'mock' && env.E2E_SEPARATE_BUILD === '1';
+  return separate
+    ? { distDir: '.next-mock', tsconfigPath: 'tsconfig.mock.json' }
+    : { distDir: '.next', tsconfigPath: 'tsconfig.json' };
+}

@@ -2,7 +2,7 @@ import type { NextConfig } from 'next';
 import createNextIntlPlugin from 'next-intl/plugin';
 import { readFileSync } from 'fs';
 import path from 'path';
-import { assertMockDataAllowed } from './src/lib/admin-api/registry';
+import { assertMockDataAllowed, mockBuildFolders } from './src/lib/admin-api/registry';
 
 try {
   const file = readFileSync(path.resolve(__dirname, '../../.env'), 'utf8');
@@ -20,15 +20,15 @@ try {
 }
 
 assertMockDataAllowed(process.env);
-const isMockBuild = process.env.NEXT_PUBLIC_ADMIN_DATA === 'mock';
+const buildFolders = mockBuildFolders(process.env);
 
 const withNextIntl = createNextIntlPlugin('./src/i18n/request.ts');
 
 const nextConfig: NextConfig = {
   poweredByHeader: false,
-  // The e2e mock build keeps its own folder, so it never replaces a real build.
-  distDir: isMockBuild ? '.next-mock' : '.next',
-  typescript: { tsconfigPath: isMockBuild ? 'tsconfig.mock.json' : 'tsconfig.json' },
+  // Only the e2e mock build keeps its own folder, so it never replaces the normal build beside it.
+  distDir: buildFolders.distDir,
+  typescript: { tsconfigPath: buildFolders.tsconfigPath },
   // Photos in public/images are already sized for the web. Serve them as static files:
   // the /_next/image optimizer does not run behind the Vercel services router.
   images: { unoptimized: true },
