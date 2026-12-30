@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { ADMIN_MODULES, assertMockDataAllowed, moduleSource } from './registry.ts';
 
@@ -43,4 +44,52 @@ test('every module is live in a normal build', () => {
 test('a mock build never reaches the API, live modules included', () => {
   for (const adminModule of ADMIN_MODULES)
     assert.equal(moduleSource(adminModule, true), 'mock', adminModule);
+});
+
+/** The variables a check reads, recorded as it runs on the given values. */
+function variablesRead(
+  check: (env: Record<string, string | undefined>) => void,
+  values: Record<string, string>,
+) {
+  const read = new Set<string>();
+  const env = new Proxy(values, {
+    get(target, name) {
+      if (typeof name === 'string') read.add(name);
+      return Reflect.get(target, name);
+    },
+  });
+  try {
+    check(env);
+  } catch {
+    // Only the names read matter here.
+  }
+  return [...read];
+}
+
+test('turbo passes every variable the mock-data check reads to the build', () => {
+  // Turborepo (the build on Vercel) hides from a task every variable not listed in turbo.json, so a
+  // missing name made the preview build refuse mock data although ADMIN_ALLOW_MOCK_BUILD was set.
+  const turbo = JSON.parse(
+    readFileSync(new URL('../../../../../turbo.json', import.meta.url), 'utf8'),
+  ) as {
+    tasks: { build: { env?: string[] } };
+  };
+  const listed = turbo.tasks.build.env ?? [];
+  const passes = (name: string) =>
+    listed.some((entry) =>
+      entry.endsWith('*') ? name.startsWith(entry.slice(0, -1)) : entry === name,
+    );
+  const read = variablesRead(assertMockDataAllowed, {
+    NODE_ENV: 'production',
+    NEXT_PUBLIC_ADMIN_DATA: 'mock',
+    ADMIN_ALLOW_MOCK_BUILD: '1',
+    VERCEL_ENV: 'preview',
+  });
+  // NODE_ENV is set by Next.js itself, not passed in by turbo.
+  const needed = read.filter((name) => name !== 'NODE_ENV');
+  assert.deepEqual(
+    needed.filter((name) => !passes(name)),
+    [],
+  );
+  assert.ok(needed.includes('ADMIN_ALLOW_MOCK_BUILD') && needed.includes('VERCEL_ENV'));
 });

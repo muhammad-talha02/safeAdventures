@@ -4,7 +4,7 @@
     "build": {
       "dependsOn": ["^build"],
       "outputs": ["dist/**", ".next/**", "!.next/cache/**"],
-      "env": ["NEXT_PUBLIC_*"]
+      "env": ["NEXT_PUBLIC_*", "ADMIN_ALLOW_MOCK_BUILD", "VERCEL_ENV"]
     },
     "dev": {
       "cache": false,
