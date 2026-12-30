@@ -30,7 +30,7 @@ API flow is one direction: **controller** (HTTP, guard, validation) → **servic
 **Mock data safety** (mandatory):
 
 - Each module is `legacy`, `mock` or `live` in one file, `lib/admin-api/registry.ts`.
-- Mock data is used only when `NEXT_PUBLIC_ADMIN_DATA=mock`. A production build with that value **fails**, unless `ADMIN_ALLOW_MOCK_BUILD=1` is also set (e2e only). It fails even with that variable when `VERCEL_ENV=production`. The e2e mock build uses its own output folder (`.next-mock`) and port. No deploy file or pipeline may set the variable.
+- Mock data is used only when `NEXT_PUBLIC_ADMIN_DATA=mock`. A production build with that value **fails**, unless `ADMIN_ALLOW_MOCK_BUILD=1` is also set (the e2e, and a Vercel **Preview** set up as a demo). It fails even with that variable when `VERCEL_ENV=production`. No deploy file may set the variable, and on Vercel it is set for Preview only. The e2e mock build runs beside the normal build, so it alone (`E2E_SEPARATE_BUILD=1`) uses its own output folder (`.next-mock`) and port. Any other build, a Vercel preview included, writes to `.next`, where the host reads it.
 - A mock screen shows a "Sample data" banner. A mock action never claims that something real happened.
 - Without the mock flag, a module that is not `live` shows the old working screen if one exists, else "Not available yet".
 - Mock fixtures contain invented, obviously fake people (`Test Guest 01`, `@example.test`), never names or figures from the boards.
