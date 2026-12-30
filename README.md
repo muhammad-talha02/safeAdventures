@@ -52,7 +52,7 @@ The full list, with every placeholder and open owner question, is in [docs/RELEA
 
 Click-through cases for every flow, including admin on `/admin`, are in [docs/TEST_CASES.md](docs/TEST_CASES.md).
 
-## Assumptions
+## Assumptions 
 
 - Display currencies are indicative. Checkout charges AED.
 - Prices on the site include 5% UAE VAT.
