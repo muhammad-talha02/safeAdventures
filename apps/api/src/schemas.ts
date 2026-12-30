@@ -1,4 +1,5 @@
 import { Prop, Schema, SchemaFactory } from '@nestjs/mongoose';
+import type { StaffRole } from '@safeadventures/shared';
 import { HydratedDocument } from 'mongoose';
 
 @Schema({ timestamps: true })
@@ -13,6 +14,12 @@ export class User {
   phone: string;
   @Prop({ required: true, default: 'customer' })
   role: string;
+  /** For `role: 'admin'` only. Admins stored without it are owners (OQ1). */
+  @Prop({ type: String })
+  staffRole?: StaffRole;
+  /** False switches the account off. Accounts stored without it are active. */
+  @Prop({ default: true })
+  isActive: boolean;
   @Prop({ default: 'en' })
   locale: string;
   @Prop({ default: 'AED' })
@@ -31,9 +38,17 @@ export class User {
   resetTokenHash: string | null;
   @Prop({ type: Date, default: null })
   resetTokenExpiresAt: Date | null;
+  /** Set for staff added by invitation. */
+  @Prop({ type: Date })
+  invitedAt?: Date;
+  /** For customers: the key their bookings carry (ADR 11). */
+  @Prop({ type: String })
+  customerKey?: string;
 }
 export type UserDocument = HydratedDocument<User>;
 export const UserSchema = SchemaFactory.createForClass(User);
+UserSchema.index({ role: 1, isActive: 1 });
+UserSchema.index({ customerKey: 1 });
 
 @Schema({ timestamps: true })
 export class Category {
@@ -203,6 +218,9 @@ export class Variant {
     daysOfWeek?: number[];
     priority: number;
   }[];
+  /** Off sale when false; rows from before this field are on sale. */
+  @Prop()
+  isActive?: boolean;
 }
 export const VariantSchema = SchemaFactory.createForClass(Variant);
 VariantSchema.index({ productId: 1, slug: 1 }, { unique: true });
@@ -221,6 +239,9 @@ export class Addon {
   perPax: boolean;
   @Prop({ required: true })
   maxQty: number;
+  /** Off sale when false; rows from before this field are on sale. */
+  @Prop()
+  isActive?: boolean;
 }
 export const AddonSchema = SchemaFactory.createForClass(Addon);
 
@@ -242,9 +263,29 @@ export class Inventory {
   cutoffMinutes: number;
   @Prop({ default: false })
   blocked: boolean;
+  /** Closed because the package no longer runs at this time; reopened if it does again. */
+  @Prop()
+  retired?: boolean;
+  /** Seats or vehicles kept back for partners; not sold online. */
+  @Prop({ default: 0 })
+  partnerHold: number;
+  /** Touched when the day is closed or opened, so a checkout in flight runs again and sees it. */
+  @Prop()
+  closureStamp?: Date;
+  /** Staff chose this capacity: a package change leaves it. */
+  @Prop()
+  capacitySet?: boolean;
+  /** Why the departure is closed. */
+  @Prop()
+  reason?: string;
+  /** For drivers and the office; guests never see it. */
+  @Prop()
+  note?: string;
 }
 export const InventorySchema = SchemaFactory.createForClass(Inventory);
 InventorySchema.index({ variantId: 1, date: 1, slot: 1 }, { unique: true });
+/** Reads across every package of a day or a range: reports, and later the calendar. */
+InventorySchema.index({ date: 1, variantId: 1 });
 
 @Schema({ timestamps: true })
 export class Hold {
@@ -266,6 +307,8 @@ export class Hold {
 export const HoldSchema = SchemaFactory.createForClass(Hold);
 HoldSchema.index({ expiresAt: 1 });
 HoldSchema.index({ orderId: 1 });
+/** The calendar reads a month's holds by package. */
+HoldSchema.index({ variantId: 1, date: 1 });
 
 @Schema({ timestamps: true })
 export class Cart {
@@ -327,17 +370,50 @@ export class Order {
   /** A newer checkout from the same cart replaced this one: a payment for it is refunded. */
   @Prop()
   supersededAt?: Date;
+  /** Set when the hold ran out unpaid: the order is `failed`, but no payment failed. */
+  @Prop()
+  holdExpiredAt?: Date;
   @Prop({ type: [String], default: [] })
   paymentIds: string[];
   @Prop()
   promoCode?: string;
+  /** Whether this order has a use of its code reserved or spent, or gave it back. */
+  @Prop({ type: String })
+  promoUse?: 'held' | 'released';
   @Prop({ default: 'web' })
   source: string;
   @Prop({ type: [Object], default: [] })
   notes: { at: string; text: string; author: string }[];
+  /** The earliest and latest trip day, YYYY-MM-DD. */
+  @Prop()
+  firstTripDate?: string;
+  @Prop()
+  lastTripDate?: string;
+  /** HMAC of the email (ADR 11): every order of one customer has the same key. */
+  @Prop()
+  customerKey?: string;
+  /** Money given back, in fils. Every refund path adds to it. */
+  @Prop({ default: 0 })
+  refundedMinor: number;
+  /** Why staff cancelled it. */
+  @Prop()
+  cancelReason?: string;
+  /** Written to by each refund reservation, so two of one order cannot both pass the cap. */
+  @Prop()
+  refundRevision?: number;
 }
 export const OrderSchema = SchemaFactory.createForClass(Order);
 OrderSchema.index({ email: 1, reference: 1 });
+// The admin's lists, filters, sorts and figures (plan, section 8).
+OrderSchema.index({ createdAt: -1, _id: -1 });
+OrderSchema.index({ status: 1, createdAt: -1 });
+OrderSchema.index({ status: 1, lastTripDate: 1 });
+OrderSchema.index({ firstTripDate: 1, _id: 1 });
+OrderSchema.index({ 'items.productId': 1, createdAt: -1 });
+OrderSchema.index({ 'totals.totalMinor': 1, _id: 1 });
+OrderSchema.index({ customerKey: 1, createdAt: -1 });
+OrderSchema.index({ 'contact.phone': 1 });
+OrderSchema.index({ promoCode: 1, createdAt: -1 });
 
 @Schema({ timestamps: true })
 export class Payment {
@@ -358,9 +434,15 @@ export class Payment {
   /** Set before this payment's money is sent back as too late: from then on it cannot confirm. */
   @Prop()
   refundStartedAt?: Date;
+  /** When the money arrived, written once. Payments that never collected have none. */
+  @Prop()
+  paidAt?: Date;
 }
 export const PaymentSchema = SchemaFactory.createForClass(Payment);
 PaymentSchema.index({ providerRef: 1 });
+PaymentSchema.index({ createdAt: -1, _id: -1 });
+PaymentSchema.index({ status: 1, createdAt: -1 });
+PaymentSchema.index({ paidAt: -1 });
 
 @Schema({ timestamps: true })
 export class Voucher {
@@ -376,6 +458,7 @@ export class Voucher {
   pdfPath: string;
 }
 export const VoucherSchema = SchemaFactory.createForClass(Voucher);
+VoucherSchema.index({ orderId: 1 });
 
 @Schema({ timestamps: true })
 export class Promo {
@@ -395,6 +478,19 @@ export class Promo {
   validFrom?: string;
   @Prop()
   validTo?: string;
+  /** False pauses the code. Codes stored without it are on. */
+  @Prop({ default: true })
+  isActive: boolean;
+  /** Tours it is for, by web name; empty means every tour. */
+  @Prop({ type: [String], default: [] })
+  productSlugs: string[];
+  /** Null or absent: a guest may use it any number of times. */
+  @Prop({ type: Number, default: null })
+  perGuestLimit: number | null;
+  @Prop({ default: false })
+  isFirstBookingOnly: boolean;
+  @Prop({ default: 1 })
+  minPax: number;
 }
 export const PromoSchema = SchemaFactory.createForClass(Promo);
 
@@ -455,8 +551,17 @@ export class PartnerApplication {
   message: string;
   @Prop({ default: 'pending' })
   status: string;
+  /** Set by a staff decision. */
+  @Prop({ type: Date })
+  decidedAt?: Date;
+  @Prop({ type: String })
+  decidedBy?: string;
+  @Prop({ type: String })
+  note?: string;
 }
 export const PartnerApplicationSchema = SchemaFactory.createForClass(PartnerApplication);
+PartnerApplicationSchema.index({ status: 1, createdAt: -1 });
+PartnerApplicationSchema.index({ createdAt: -1, _id: -1 });
 
 @Schema({ timestamps: true })
 export class AuditLog {
@@ -472,14 +577,25 @@ export class AuditLog {
   meta?: Record<string, unknown>;
 }
 export const AuditLogSchema = SchemaFactory.createForClass(AuditLog);
+AuditLogSchema.index({ createdAt: -1, _id: -1 });
+// Each ends with _id, the tie-break every list sort carries.
+AuditLogSchema.index({ entityType: 1, createdAt: -1, _id: -1 });
+AuditLogSchema.index({ entityType: 1, entityId: 1, createdAt: -1, _id: -1 });
+AuditLogSchema.index({ actorId: 1, createdAt: -1, _id: -1 });
 
-/** Site-wide settings edited in the admin, stored as one document per key. */
+/**
+ * Site-wide settings edited in the admin, stored as one document per key. `updatedAt` is the version
+ * a business settings change is made on.
+ */
 @Schema({ timestamps: true })
 export class SiteSetting {
   @Prop({ required: true, unique: true })
   key: string;
   @Prop({ type: Object, default: {} })
   data: Record<string, unknown>;
+  /** The `site` document's business settings, apart from what the public reads. */
+  @Prop({ type: Object })
+  business?: Record<string, unknown>;
 }
 export const SiteSettingSchema = SchemaFactory.createForClass(SiteSetting);
 
@@ -496,3 +612,50 @@ export class Asset {
   name: string;
 }
 export const AssetSchema = SchemaFactory.createForClass(Asset);
+
+/** The refund ledger (plan, section 5): one entry for each refund asked for. */
+@Schema({ timestamps: true })
+export class Refund {
+  @Prop({ required: true })
+  orderId: string;
+  /** The payment the money goes back to: the provider counts refunds per payment. */
+  @Prop({ required: true })
+  paymentId: string;
+  /** Made by whoever asks, so asking twice cannot move money twice. */
+  @Prop({ required: true })
+  idempotencyKey: string;
+  @Prop({ required: true })
+  amountMinor: number;
+  @Prop({ required: true, enum: ['pending', 'succeeded', 'failed'] })
+  status: string;
+  @Prop({ default: '' })
+  reason: string;
+  /** The staff member, or "system". */
+  @Prop({ required: true })
+  actorId: string;
+}
+export const RefundSchema = SchemaFactory.createForClass(Refund);
+RefundSchema.index({ idempotencyKey: 1 }, { unique: true });
+RefundSchema.index({ orderId: 1, createdAt: -1 });
+RefundSchema.index({ paymentId: 1 });
+// The background settling of refunds left unanswered.
+RefundSchema.index({ status: 1, updatedAt: 1 });
+RefundSchema.index({ createdAt: -1, _id: -1 });
+
+/**
+ * A day staff closed or reopened (ADR 12): for one tour, or with `productId` null for every tour.
+ * A tour's own record wins over the all-tours one.
+ */
+@Schema({ timestamps: true })
+export class Closure {
+  @Prop({ type: String, default: null })
+  productId: string | null;
+  @Prop({ required: true })
+  date: string;
+  @Prop({ required: true })
+  isClosed: boolean;
+  @Prop()
+  reason?: string;
+}
+export const ClosureSchema = SchemaFactory.createForClass(Closure);
+ClosureSchema.index({ date: 1, productId: 1 }, { unique: true });

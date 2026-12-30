@@ -120,6 +120,18 @@ for (const locale of locales) {
       expect(await page.locator('html').getAttribute('dir')).toBe(locale === 'ar' ? 'rtl' : 'ltr');
     });
 
+    test('a long email address wraps instead of widening the page', async ({ page }) => {
+      const email = 'alexandra.konstantinopoulou.travel@exampleholidays.co.uk';
+      await open(
+        page,
+        locale,
+        order({ email, contact: { name: 'Alexandra K', email, phone: '+447700900418' } }),
+        email,
+      );
+      await expect(page.getByText(email).first()).toBeVisible();
+      await assertNoOverflow(page, `confirmation ${locale} long email`);
+    });
+
     test('paid online shows Paid and VAT, never a card line; the voucher email is not claimed', async ({
       page,
     }) => {
@@ -130,6 +142,14 @@ for (const locale of locales) {
       expect(body).not.toMatch(/We sent the voucher|أرسلنا القسيمة/);
       expect(body).not.toMatch(/tax invoice|فاتورة ضريبية/i);
       expect(body).not.toMatch(/driver messages|يراسلك السائق/i);
+    });
+
+    test('a booking that cost nothing never claims a payment', async ({ page }) => {
+      const free = { subtotalMinor: 61500, discountMinor: 61500, taxMinor: 0, totalMinor: 0 };
+      await open(page, locale, order({ totals: free }));
+      await expect(page.locator('main')).toContainText(/nothing to pay|لا يوجد ما تدفعه/i);
+      const body = await page.locator('main').innerText();
+      expect(body).not.toMatch(/Payment received|تم استلام الدفع/);
     });
 
     test('an unpaid pay-on-the-day order never says Paid or Payment received', async ({ page }) => {

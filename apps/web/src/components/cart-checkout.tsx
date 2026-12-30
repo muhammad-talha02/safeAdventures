@@ -28,7 +28,7 @@ import {
 } from './checkout-sections';
 import { CheckoutSteps } from './checkout-steps';
 import { HoldTimer } from './hold-timer';
-import { OrderSummary } from './order-summary';
+import { OrderSummary, type PromoRefusal } from './order-summary';
 import { useSiteSettings, whatsappHref } from './site-settings';
 import { Button } from './ui/button';
 
@@ -41,6 +41,8 @@ type CartItem = CartLineItem & {
 interface CartPayload {
   items: CartItem[];
   promoCode: string | null;
+  /** The saved code would leave too little for a card, so it takes nothing off. */
+  isPromoBelowMinimum?: boolean;
   totals: { subtotalMinor: number; discountMinor: number; taxMinor: number; totalMinor: number };
 }
 
@@ -53,12 +55,18 @@ interface ProductInfo {
 /** Upsells stay off until the owner approves them (Q27). */
 const UPSELLS_ON = process.env.NEXT_PUBLIC_CART_UPSELLS === 'true';
 
+/** Why applying a code failed: too little left for a card, or a code that is no good. */
+async function promoRefusalOf(response: Response): Promise<PromoRefusal> {
+  const body = (await response.json().catch(() => ({}))) as { message?: string };
+  return body.message === 'PROMO_BELOW_MINIMUM' ? 'belowMinimum' : 'invalid';
+}
+
 export function CartView() {
   const t = useTranslations('cart');
   const locale = useLocale();
   const [cart, setCart] = useState<CartPayload | null>(null);
   const [info, setInfo] = useState<Record<string, ProductInfo>>({});
-  const [promoInvalid, setPromoInvalid] = useState(false);
+  const [promoRefusal, setPromoRefusal] = useState<PromoRefusal | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   // `failed` is set when the cart could not be read; the first load shows a loading state.
   const [failed, setFailed] = useState(false);
@@ -195,7 +203,7 @@ export function CartView() {
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ code }),
     });
-    setPromoInvalid(!response.ok);
+    setPromoRefusal(response.ok ? null : await promoRefusalOf(response));
     await reload();
     setBusy(null);
   }
@@ -204,7 +212,7 @@ export function CartView() {
     setBusy('promo');
     await ensureSession();
     await fetch('/v1/cart/promo', { method: 'DELETE', credentials: 'include' });
-    setPromoInvalid(false);
+    setPromoRefusal(null);
     await reload();
     setBusy(null);
   }
@@ -235,7 +243,8 @@ export function CartView() {
     <OrderSummary
       totals={cart.totals}
       promoCode={cart.promoCode}
-      promoInvalid={promoInvalid}
+      promoRefusal={promoRefusal}
+      isPromoBelowMinimum={cart.isPromoBelowMinimum}
       promoBusy={busy === 'promo'}
       onApplyPromo={(code) => void applyPromo(code)}
       onRemovePromo={() => void removePromo()}
@@ -379,10 +388,21 @@ const FIELD_IDS: Record<FieldKey, string> = {
   terms: 'checkout-terms',
 };
 
+type CheckoutProblem = 'failed' | 'released' | 'paused' | 'promoUnavailable' | 'belowMinimum';
+
+/** What to tell the guest when the booking could not start. */
+function checkoutProblem(code: string | undefined, status: number | undefined): CheckoutProblem {
+  if (code === 'BOOKINGS_PAUSED') return 'paused';
+  if (code === 'PROMO_UNAVAILABLE') return 'promoUnavailable';
+  if (code === 'PROMO_BELOW_MINIMUM') return 'belowMinimum';
+  return status === 409 ? 'released' : 'failed';
+}
+
 export function CheckoutForm() {
   const t = useTranslations('checkout');
   const line = useTranslations('cart.line');
   const locale = useLocale();
+  const settings = useSiteSettings();
   const router = useRouter();
   const [cart, setCart] = useState<CartPayload | null>(null);
   const [loadFailed, setLoadFailed] = useState(false);
@@ -399,7 +419,7 @@ export function CheckoutForm() {
     others: [],
   });
   const [errors, setErrors] = useState<FieldError[]>([]);
-  const [error, setError] = useState<'failed' | 'released' | ''>('');
+  const [error, setError] = useState<CheckoutProblem | ''>('');
   // Unknown until /v1/checkout/options answers; an unreachable answer keeps the old default.
   const [provider, setProvider] = useState<PaymentProvider | null>(null);
   const [busy, setBusy] = useState(false);
@@ -529,17 +549,22 @@ export function CheckoutForm() {
     title: text(item.title ?? undefined, locale),
     when: `${day(item.date)} · ${clock(item.slot)}`,
   }));
-  const summaryTrips = cart.items.map((item) => ({
-    id: item.id,
-    title: text(item.title ?? undefined, locale),
-    image: item.imageKey,
-    meta: `${day(item.date)} · ${guests(item)}`,
-    totalMinor: item.quote.subtotalMinor,
-  }));
+  // A trip with no price is left out of the totals, so it is not listed beside them at zero.
+  const summaryTrips = cart.items
+    .filter((item) => item.quote.ok)
+    .map((item) => ({
+      id: item.id,
+      title: text(item.title ?? undefined, locale),
+      image: item.imageKey,
+      meta: `${day(item.date)} · ${guests(item)}`,
+      totalMinor: item.quote.subtotalMinor,
+    }));
   const fieldMessages: FieldErrors = Object.fromEntries(
     errors.map((e) => [e.field, t(`errors.${e.code}`)]),
   );
-  const label = provider === 'stripe' ? t('pay') : t('reserve');
+  // A total of nothing needs no card, whatever the site normally takes.
+  const method: PaymentProvider | null = cart.totals.totalMinor === 0 ? 'free' : provider;
+  const label = method === 'stripe' ? t('pay') : t('reserve');
   const total = money(cart.totals.totalMinor);
 
   async function onSubmit(event: FormEvent<HTMLFormElement>) {
@@ -565,7 +590,7 @@ export function CheckoutForm() {
     const data = response ? await response.json().catch(() => ({})) : {};
     if (!response?.ok) {
       setBusy(false);
-      setError(response?.status === 409 ? 'released' : 'failed');
+      setError(checkoutProblem(data.code, response?.status));
       return;
     }
     const email = encodeURIComponent(result.payload.contact.email);
@@ -573,7 +598,7 @@ export function CheckoutForm() {
       window.location.assign(data.payment.checkoutUrl);
       return;
     }
-    if (data.payment?.provider === 'pay_on_arrival' && data.reference) {
+    if (['pay_on_arrival', 'free'].includes(data.payment?.provider) && data.reference) {
       router.push(`/orders/${data.reference}?email=${email}`);
       return;
     }
@@ -690,9 +715,9 @@ export function CheckoutForm() {
                 trips={trips}
                 onChange={(patch) => setValues((current) => ({ ...current, ...patch }))}
               />
-              {provider ? (
+              {method ? (
                 <PaymentSection
-                  provider={provider}
+                  provider={method}
                   terms={values.terms}
                   termsError={fieldMessages.terms}
                   onTermsChange={(terms) => setValues((current) => ({ ...current, terms }))}
@@ -702,7 +727,9 @@ export function CheckoutForm() {
 
             {error ? (
               <p role="alert" className="mt-4 text-sm font-medium text-danger">
-                {error === 'released' ? t('released') : t('failed')}{' '}
+                {error === 'paused'
+                  ? text(settings.business.bookingPause.message, locale) || t('paused')
+                  : t(error)}{' '}
                 <Link href="/cart" className="font-bold underline">
                   {t('backToCart')}
                 </Link>
@@ -719,7 +746,7 @@ export function CheckoutForm() {
                 <Lock className="h-[18px] w-[18px]" aria-hidden />
                 {busy ? t('working') : `${label} · ${total}`}
               </Button>
-              {provider === 'stripe' ? (
+              {method === 'stripe' ? (
                 <p className="mt-3 text-center text-[13px] text-ink-muted">{t('stripeNote')}</p>
               ) : null}
             </div>

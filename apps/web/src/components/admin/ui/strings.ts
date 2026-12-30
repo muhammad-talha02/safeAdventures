@@ -1,4 +1,10 @@
 /** Words used by the admin kit itself. Module screens keep theirs in their own strings.ts. */
+/** Said by every screen that refunds, after the API answers `refund_reconciled`. */
+export const refundConfirmedText = (amount?: string) =>
+  amount
+    ? `An earlier refund of ${amount} has just been confirmed. Nothing new was sent.`
+    : 'An earlier refund has just been confirmed. Nothing new was sent.';
+
 export const kitStrings = {
   state: {
     loading: 'Loading…',
@@ -27,12 +33,15 @@ export const kitStrings = {
   csv: {
     export: 'Export CSV',
     exporting: 'Preparing…',
+    tooLarge: 'Too many rows to export at once. Narrow the filters and try again.',
     failed: 'The export could not be made. Try again.',
     done: (isSample: boolean) =>
       isSample ? 'The file was made from sample data.' : 'The file was downloaded.',
   },
   leave: 'You have unsaved changes. Leave and lose them?',
   openSignIn: 'Open the sign-in page',
+  /** A change refused because the record was saved by someone else first. */
+  versionConflict: 'Someone else changed this just now, so your change was not made. Try again.',
   actionErrors: {
     signedOut: 'Your session ended. Sign in in a new tab, then try again.',
     forbidden: 'Your role does not allow this.',

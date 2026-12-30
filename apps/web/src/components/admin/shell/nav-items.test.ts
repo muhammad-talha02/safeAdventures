@@ -7,8 +7,12 @@ const hrefs = (permissions: Parameters<typeof visibleNavGroups>[0]) =>
 
 test('an owner sees every screen that exists', () => {
   assert.deepEqual(hrefs(['bookings.read', 'catalog.write', 'content.write', 'settings.write']), [
-    '/admin/bookings-classic',
+    '/admin',
+    '/admin/bookings',
+    '/admin/calendar',
     '/admin/products',
+    '/admin/customers',
+    '/admin/partners',
     '/admin/content/categories',
     '/admin/content/home',
     '/admin/content/website-text',
@@ -21,7 +25,7 @@ test('a role only sees its own screens, and empty groups disappear', () => {
   const groups = visibleNavGroups(['bookings.read']);
   assert.deepEqual(
     groups.map((group) => group.id),
-    ['operations'],
+    ['operations', 'people'],
   );
   assert.deepEqual(visibleNavGroups([]), []);
 });
@@ -43,8 +47,8 @@ const paths = (permissions: Parameters<typeof visibleNavGroups>[0], ...modules: 
   );
 
 test('a new screen is listed only once it has data; otherwise the menu is as before', () => {
-  assert.deepEqual(paths(['bookings.read'], 'dashboard'), ['/admin', '/admin/bookings-classic']);
-  assert.deepEqual(paths(['bookings.read']), ['/admin/bookings-classic']);
+  assert.deepEqual(paths(['bookings.read'], 'dashboard'), ['/admin', '/admin/bookings']);
+  assert.deepEqual(paths(['bookings.read']), ['/admin/bookings']);
   for (const [module, permission, href] of [
     ['calendar', 'catalog.write', '/admin/calendar'],
     ['promos', 'pricing.write', '/admin/promos'],
@@ -74,6 +78,6 @@ test('the phone bar follows the sidebar: no entry without a permission or a scre
 test('the current screen is the menu entry the address falls under', () => {
   const at = (path: string) => currentItem(['bookings.read'], path, only('dashboard'))?.id;
   assert.equal(at('/admin'), 'dashboard');
-  assert.equal(at('/admin/bookings-classic'), 'bookings');
+  assert.equal(at('/admin/bookings'), 'bookings');
   assert.equal(at('/admin/nowhere'), undefined);
 });

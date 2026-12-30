@@ -71,7 +71,7 @@ test('the next trip comes first, or the highest spend', async () => {
 test('the export keeps phone numbers plain and names the first channel', async () => {
   const result = await client().exportCsv({});
   assert.ok(result.ok);
-  assert.match(result.data, /"First channel"/);
+  assert.match(result.data, /"Latest channel"/);
   assert.match(result.data, /"\+\d/);
   assert.doesNotMatch(result.data, /"'\+\d/);
 });

@@ -39,7 +39,7 @@ test('a status this code does not know offers nothing', () => {
 test('the value lists are the ones the API stores today', () => {
   assert.deepEqual(ORDER_SOURCES, ['web']);
   assert.deepEqual(PAYMENT_MODES, ['online', 'pay_on_arrival']);
-  assert.deepEqual(PAYMENT_PROVIDERS, ['stripe', 'pay_on_arrival', 'dev']);
+  assert.deepEqual(PAYMENT_PROVIDERS, ['stripe', 'pay_on_arrival', 'dev', 'free']);
   assert.deepEqual(PAYMENT_STATUSES, [
     'requires_action',
     'due',
@@ -59,6 +59,12 @@ test('paid is the money that was taken; refundable is what has not gone back', (
   assert.equal(paidMinorOf(payments), 500);
   assert.equal(refundableMinorOf({ payments, refundedMinor: 200 }), 300);
   assert.equal(refundableMinorOf({ payments, refundedMinor: 900 }), 0);
+});
+
+test('money on its way back and not yet confirmed cannot be refunded again', () => {
+  const payments = [{ status: 'paid', amountMinor: 500 }] as const;
+  assert.equal(refundableMinorOf({ payments, refundedMinor: 100, pendingRefundMinor: 300 }), 100);
+  assert.equal(refundableMinorOf({ payments, refundedMinor: 100, pendingRefundMinor: 900 }), 0);
 });
 
 test('money that is only due or was cancelled was never taken', () => {

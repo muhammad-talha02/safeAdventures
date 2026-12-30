@@ -17,19 +17,30 @@ export const ADMIN_MODULES = [
 ] as const;
 export type AdminModule = (typeof ADMIN_MODULES)[number];
 
-/** `live`: real API. `mock`: sample data. `legacy`: the Phase 1 screen. */
-export type ModuleSource = 'live' | 'mock' | 'legacy' | 'unavailable';
+/** `live`: real API. `mock`: sample data. */
+export type ModuleSource = 'live' | 'mock' | 'unavailable';
 
 /** A module is flipped to live by the last Phase 2 API task of its group. */
-const LIVE_MODULES: readonly AdminModule[] = [];
-const MODULES_WITH_LEGACY_SCREEN: readonly AdminModule[] = ['bookings', 'tours', 'settings'];
+const LIVE_MODULES: readonly AdminModule[] = [
+  'dashboard',
+  'bookings',
+  'tours',
+  'team',
+  'settings',
+  'calendar',
+  'promos',
+  'payments',
+  'customers',
+  'partners',
+];
 
 export const isMockDataEnabled = process.env.NEXT_PUBLIC_ADMIN_DATA === 'mock';
 
 export function moduleSource(adminModule: AdminModule, isMock = isMockDataEnabled): ModuleSource {
-  if (LIVE_MODULES.includes(adminModule)) return 'live';
+  // The mock build is for tests without an API; production builds refuse it (below).
   if (isMock) return 'mock';
-  return MODULES_WITH_LEGACY_SCREEN.includes(adminModule) ? 'legacy' : 'unavailable';
+  if (LIVE_MODULES.includes(adminModule)) return 'live';
+  return 'unavailable';
 }
 
 /** Throws when a production build would ship sample data. Only e2e may opt in, never the live site. */
@@ -39,12 +50,4 @@ export function assertMockDataAllowed(env: Record<string, string | undefined>): 
   throw new Error(
     'NEXT_PUBLIC_ADMIN_DATA=mock is not allowed in a production build. Unset it to build.',
   );
-}
-
-/**
- * Where the sidebar and `/admin` send people for bookings. A build without new bookings screens
- * keeps the address it always had (PHASE2_PLAN, "Release safety").
- */
-export function bookingsPath(source: ModuleSource = moduleSource('bookings')): string {
-  return source === 'legacy' ? '/admin/bookings-classic' : '/admin/bookings';
 }

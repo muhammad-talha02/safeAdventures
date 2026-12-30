@@ -1,9 +1,10 @@
-import { INestApplication, ValidationPipe } from '@nestjs/common';
+import { INestApplication, type Type } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import type { NestExpressApplication } from '@nestjs/platform-express';
 import { Test } from '@nestjs/testing';
 import { getOptionsToken } from '@nestjs/throttler';
-import cookieParser from 'cookie-parser';
 import type { AddressInfo } from 'net';
+import { configureApp } from '../configure-app';
 import { stopMemoryMongo } from '../database/memory-mongo';
 import { MailService } from '../notifications/mail.service';
 
@@ -23,8 +24,12 @@ export interface SentMail {
 export class CaptureMail extends MailService {
   readonly sent: SentMail[] = [];
 
+  /** Set false to stand for a mail server that cannot be reached. */
+  isDelivering = true;
+
   override async sendBooking(input: SentMail) {
     this.sent.push(input);
+    return this.isDelivering;
   }
 }
 
@@ -35,12 +40,21 @@ export interface TestApp {
   close: () => Promise<void>;
 }
 
-export async function startApp(overrides: Record<string, string> = {}): Promise<TestApp> {
+/**
+ * `modules` registers ones the app does not have yet (ADR 8). Listed first, their routes answer
+ * before a legacy route of the same path.
+ */
+export async function startApp(
+  overrides: Record<string, string> = {},
+  modules: (() => Promise<Type>)[] = [],
+): Promise<TestApp> {
   Object.assign(process.env, {
     NODE_ENV: 'test',
     MONGO_MEMORY: 'true',
     REDIS_ENABLED: 'false',
     SEED_ON_BOOT: 'true',
+    // Also raises the strict limits, which are taken from it.
+    THROTTLE_LIMIT: '100000',
     PAYMENT_PROVIDER: 'dev',
     STRIPE_SECRET_KEY: '',
     STRIPE_WEBHOOK_SECRET: '',
@@ -52,7 +66,8 @@ export async function startApp(overrides: Record<string, string> = {}): Promise<
   // Import after the env is set: ConfigModule.forRoot reads it when app.module loads.
   const { AppModule } = await import('../app.module');
   let mail: CaptureMail | undefined;
-  const moduleRef = await Test.createTestingModule({ imports: [AppModule] })
+  const extra = await Promise.all(modules.map((load) => load()));
+  const moduleRef = await Test.createTestingModule({ imports: [...extra, AppModule] })
     .overrideProvider(MailService)
     .useFactory({
       factory: (config: ConfigService) => {
@@ -65,12 +80,11 @@ export async function startApp(overrides: Record<string, string> = {}): Promise<
     .overrideProvider(getOptionsToken())
     .useValue([{ ttl: 60_000, limit: 100_000 }])
     .compile();
-  const app = moduleRef.createNestApplication({ rawBody: true, logger: false });
-  app.use(cookieParser());
-  app.setGlobalPrefix('v1');
-  app.useGlobalPipes(
-    new ValidationPipe({ whitelist: true, transform: true, forbidNonWhitelisted: true }),
-  );
+  const app = moduleRef.createNestApplication<NestExpressApplication>({
+    rawBody: true,
+    logger: false,
+  });
+  configureApp(app);
   await app.listen(0, '127.0.0.1');
   const { port } = app.getHttpServer().address() as AddressInfo;
   return {
@@ -162,6 +176,21 @@ export function nextWeekday(minAhead = 2): string {
     const date = addDays(dubaiToday(), i);
     if (weekday(date) <= 4) return date;
   }
+}
+
+/**
+ * Weekdays that are never repeated, for tests that need a departure to themselves. Counting up
+ * `nextWeekday(n)` does not give that: over a weekend several `n` answer the same date.
+ */
+export function weekdaySequence(): () => string {
+  let ahead = 2;
+  let last = '';
+  return () => {
+    do ahead += 1;
+    while (nextWeekday(ahead) <= last);
+    last = nextWeekday(ahead);
+    return last;
+  };
 }
 
 /** Friday or Saturday, at least `minAhead` days out. */

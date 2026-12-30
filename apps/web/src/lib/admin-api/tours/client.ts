@@ -15,6 +15,8 @@ import type {
   updateProductRequestSchema,
   updateVariantRequestSchema,
   Variant,
+  VariantRefusal,
+  VersionRefusal,
 } from '@safeadventures/shared';
 import type { z } from 'zod';
 import type { ClientResult } from '../client-result.ts';
@@ -49,7 +51,11 @@ export interface TourRecordsClient {
 /** Packages, extras and price rules. Nothing but a price rule is ever deleted. */
 export interface TourOptionsClient {
   createVariant(productId: string, request: CreateVariantInput): Saved<Variant>;
-  updateVariant(productId: string, variantId: string, request: UpdateVariantInput): Saved<Variant>;
+  updateVariant(
+    productId: string,
+    variantId: string,
+    request: UpdateVariantInput,
+  ): Promise<ClientResult<Variant, VariantRefusal>>;
   createAddon(productId: string, request: CreateAddonInput): Saved<Addon>;
   updateAddon(productId: string, addonId: string, request: UpdateAddonInput): Saved<Addon>;
   createPriceRule(variantId: string, request: CreatePriceRuleInput): Saved<PriceRuleRecord>;
@@ -57,7 +63,7 @@ export interface TourOptionsClient {
     variantId: string,
     ruleId: string,
     request: UpdatePriceRuleInput,
-  ): Saved<PriceRuleRecord>;
+  ): Promise<ClientResult<PriceRuleRecord, VersionRefusal>>;
   deletePriceRule(variantId: string, ruleId: string): Saved<{ ok: boolean }>;
 }
 

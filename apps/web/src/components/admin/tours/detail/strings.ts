@@ -3,6 +3,7 @@ export const tourDetailStrings = {
   back: 'Tours and pricing',
   hide: 'Hide tour',
   show: 'Show tour',
+  noPricedPackage: 'Add a package with a price and put it on sale, then show this tour.',
   copy: 'Copy tour',
   delete: 'Delete tour',
   deleteTitle: (name: string) => `Delete ${name}?`,
@@ -53,6 +54,10 @@ export const tourDetailStrings = {
   details: 'Details',
   duration: 'Duration in minutes',
   featured: 'Feature this tour on the website',
+  orderHint: 'Lower numbers show first.',
+  vehicle: 'Vehicle',
+  seats: 'Seats',
+  bags: 'Bags',
   terms: 'Booking terms',
   confirmations: { instant: 'Confirmed at once', on_request: 'Confirmed by staff' },
   cancellationKinds: {

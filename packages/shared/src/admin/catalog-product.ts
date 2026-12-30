@@ -10,11 +10,16 @@ import { z } from 'zod';
 import { PRODUCT_TYPES } from '../constants';
 import { addonSchema, variantSchema } from './catalog-options';
 import { imageKeySchema, localizedText, slugSchema, textListSchema } from './catalog-values';
-import { amountMinorSchema, baseCurrencySchema, objectIdSchema } from './common';
+import { amountMinorSchema, baseCurrencySchema, objectIdSchema, timestampSchema } from './common';
 import { priceRuleSchema } from './price-rules';
 
 /** Why creating or changing a tour can be refused. */
-export const PRODUCT_REFUSALS = ['slug_taken'] as const;
+export const PRODUCT_REFUSALS = [
+  'slug_taken',
+  'version_conflict',
+  /** A tour is published only with a package on sale that has a price. */
+  'no_priced_package',
+] as const;
 export type ProductRefusal = (typeof PRODUCT_REFUSALS)[number];
 
 export const PRODUCT_STATUSES = ['published', 'hidden'] as const;
@@ -43,6 +48,8 @@ const cancellationSchema = z
     }
     if (hours === undefined) report('hours', 'Give the hours before the start');
     if (kind === 'partial' && percent === undefined) report('percent', 'Give the refund percent');
+    if (kind === 'free_until_hours' && percent !== undefined)
+      report('percent', 'A free cancellation refunds in full');
   });
 
 /** Everything the database requires and has no default for. */
@@ -109,11 +116,14 @@ export const updateProductRequestSchema = required
   .extend({ status: z.enum(PRODUCT_STATUSES) })
   .partial()
   .strict()
-  .refine((change) => Object.keys(change).length > 0, 'Nothing to change');
+  .extend({ updatedAt: timestampSchema })
+  .refine((change) => Object.keys(change).length > 1, 'Nothing to change');
 export type UpdateProductRequest = z.infer<typeof updateProductRequestSchema>;
 
 export const productSchema = required.merge(optionalContent).extend({
   id: objectIdSchema,
+  /** The version a change is made on. */
+  updatedAt: timestampSchema,
   status: z.enum(PRODUCT_STATUSES),
   currency: baseCurrencySchema,
   fromPriceMinor: amountMinorSchema,

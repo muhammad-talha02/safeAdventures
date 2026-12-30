@@ -131,6 +131,19 @@ test('the price table stays inside its card at every table width', async ({ page
   }
 });
 
+// Fonts differ between devices: slightly wider digits stand in for a wider font.
+test('a price box still shows 99999.00 whole when its digits render wider', async ({ page }) => {
+  await open(page, 1280, `/admin/products/${EVENING}`);
+  await page.getByRole('tab', { name: 'Pricing' }).click();
+  const table = page.getByRole('table', { name: 'Packages', exact: true });
+  await expect(table).toBeVisible();
+  await page.addStyleTag({ content: 'table input { letter-spacing: 0.5px !important; }' });
+  const price = table.getByRole('textbox', { name: 'Adult' }).first();
+  await price.fill('99999.00');
+  expect(await price.evaluate((box) => box.scrollWidth - box.clientWidth)).toBe(0);
+  expect(await table.evaluate(overhang)).toBeLessThanOrEqual(0);
+});
+
 test('retrying a list that failed to load opens a tour', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await signInAsStaff(page, 'error');

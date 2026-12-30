@@ -3,9 +3,10 @@ import { test } from 'node:test';
 import { productSchema } from '@safeadventures/shared';
 import type { ClientResult } from '../client-result.ts';
 import type { CreateProductInput } from './client.ts';
-import { createMockTourRecords } from './mock.ts';
+import { asReadNow } from './as-read-now.ts';
+import { createMockToursClient } from './mock-options.ts';
 
-const make = () => createMockTourRecords({ delayMs: 0, scenario: () => 'normal' });
+const make = () => asReadNow(createMockToursClient({ delayMs: 0, scenario: () => 'normal' }));
 function dataOf<Data>(result: ClientResult<Data, string>): Data {
   assert.ok(result.ok, JSON.stringify(result));
   return result.data;
@@ -107,4 +108,40 @@ test('sample data cannot store a photo, and says so', async () => {
     error: 'refused',
     reason: 'upload_unavailable',
   });
+});
+
+test('a tour without a priced package on sale cannot be shown, and stays hidden', async () => {
+  const client = make();
+  const created = dataOf(await client.create(request));
+  assert.deepEqual(await client.update(created.id, { status: 'published' }), {
+    ok: false,
+    error: 'refused',
+    reason: 'no_priced_package',
+  });
+  assert.equal(dataOf(await client.get(created.id)).status, 'hidden');
+});
+
+test('a tour whose only package is off sale cannot be shown', async () => {
+  const { client, first } = await withTours();
+  await client.update(first.id, { status: 'hidden' });
+  for (const variant of first.variants) {
+    await client.updateVariant(first.id, variant.id, { isActive: false });
+  }
+  const result = await client.update(first.id, { status: 'published' });
+  assert.equal(result.ok, false);
+});
+
+test('a published tour keeps its last priced package on sale', async () => {
+  const { client, first } = await withTours();
+  const [only, ...others] = first.variants;
+  assert.ok(only);
+  for (const variant of others) {
+    await client.updateVariant(first.id, variant.id, { isActive: false });
+  }
+  assert.deepEqual(await client.updateVariant(first.id, only.id, { isActive: false }), {
+    ok: false,
+    error: 'refused',
+    reason: 'no_priced_package',
+  });
+  assert.equal(dataOf(await client.get(first.id)).variants[0]?.isActive, true);
 });

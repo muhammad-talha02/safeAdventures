@@ -2,6 +2,8 @@ import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Page } from '@playwright/test';
 import { mergeSiteSettings } from '@safeadventures/shared';
 import { assertNoOverflow, gotoLocale } from './helpers';
+import { noBookings, quietDay, quietReport } from './booking-answers';
+import { staffProfile } from './staff-profile';
 
 /** The admin shell with a mocked API: every screen of the old console at its own address. */
 const profile = {
@@ -23,25 +25,35 @@ async function mockApi(page: Page, me: { status: number; role?: string }) {
         json: me.status === 200 ? { ...profile, role: me.role } : {},
       });
     }
-    if (path === '/v1/auth/refresh') return route.fulfill({ status: 401, json: {} });
-    if (path === '/v1/admin/summary') {
-      return route.fulfill({
-        json: { bookingsToday: 2, revenueTodayMinor: 25800, topProducts: [] },
-      });
+    if (path === '/v1/admin/me') {
+      // The API refuses a customer outright.
+      const status = me.status === 200 && me.role !== 'admin' ? 403 : me.status;
+      return route.fulfill({ status, json: status === 200 ? staffProfile() : {} });
     }
+    if (path === '/v1/auth/refresh') return route.fulfill({ status: 401, json: {} });
+    if (path === '/v1/admin/dashboard') return route.fulfill({ json: quietDay });
+    if (path === '/v1/admin/reports/tours') return route.fulfill({ json: quietReport });
     if (path === '/v1/admin/site') return route.fulfill({ json: mergeSiteSettings({}) });
+    if (path === '/v1/admin/orders') return route.fulfill({ json: noBookings });
     return route.fulfill({ json: [] });
   });
 }
 
 const screens = [
-  { path: '/admin/bookings-classic', nav: 'Bookings', heading: /.+/ },
-  { path: '/admin/products', nav: 'Products and prices', heading: 'Products and prices' },
+  { path: '/admin', nav: 'Dashboard', heading: /Good (morning|afternoon|evening)/ },
+  { path: '/admin/bookings', nav: 'Bookings', heading: 'Bookings' },
+  { path: '/admin/calendar', nav: 'Calendar', heading: 'Availability' },
+  { path: '/admin/products', nav: 'Tours and pricing', heading: 'Tours and pricing' },
+  { path: '/admin/promos', nav: 'Promo codes', heading: 'Promo codes' },
+  { path: '/admin/customers', nav: 'Customers', heading: 'Customers' },
+  { path: '/admin/partners', nav: 'Partners', heading: 'Partners' },
   { path: '/admin/content/categories', nav: 'Services', heading: 'Services' },
   { path: '/admin/content/home', nav: 'Home page content', heading: /home/i },
   { path: '/admin/content/website-text', nav: 'Website text', heading: /text/i },
   { path: '/admin/content/journal', nav: 'Journal', heading: /journal/i },
-  { path: '/admin/settings', nav: 'Settings', heading: 'Site and sections' },
+  { path: '/admin/payments', nav: 'Payments and refunds', heading: 'Payments and refunds' },
+  { path: '/admin/settings', nav: 'Settings', heading: 'Business' },
+  { path: '/admin/team', nav: 'Team and roles', heading: 'Team and roles' },
 ];
 
 for (const screen of screens) {
@@ -75,10 +87,11 @@ for (const screen of screens) {
   });
 }
 
-test('/admin opens the bookings screen', async ({ page }) => {
+test('/admin is the dashboard', async ({ page }) => {
   await mockApi(page, { status: 200, role: 'admin' });
   await gotoLocale(page, '/admin');
-  await expect(page).toHaveURL(/\/en\/admin\/bookings-classic$/);
+  await expect(page).toHaveURL(/\/en\/admin$/);
+  await expect(page.getByText('Revenue today')).toBeVisible();
 });
 
 test('a signed-out visitor is sent to log in, with the way back', async ({ page }) => {
@@ -92,7 +105,7 @@ test('a signed-in customer sees "No access" and no admin content', async ({ page
   await gotoLocale(page, '/admin/products');
   await expect(page.getByText('No access')).toBeVisible();
   await expect(page.getByRole('navigation', { name: 'Admin' })).toHaveCount(0);
-  await expect(page.getByRole('heading', { name: 'Products and prices' })).toHaveCount(0);
+  await expect(page.getByRole('heading', { name: 'Tours and pricing' })).toHaveCount(0);
 });
 
 test('while the session is being checked neither the admin nor "No access" shows', async ({
@@ -100,7 +113,7 @@ test('while the session is being checked neither the admin nor "No access" shows
 }) => {
   await mockApi(page, { status: 200, role: 'admin' });
   // Registered last, so it wins: the profile answer never arrives.
-  await page.route('**/v1/me', () => undefined);
+  await page.route('**/v1/{me,admin/me}', () => undefined);
   await page.goto('/en/admin/products');
   await expect(page.getByRole('status')).toHaveText('Loading…');
   await expect(page.getByText('No access')).toHaveCount(0);
@@ -196,20 +209,11 @@ test('home content fields stay inside their cards', async ({ page }) => {
   await expect(page.getByText('Website text tab')).toHaveCount(0);
 });
 
-test('without the mock flag /admin/bookings is still the old, working view', async ({ page }) => {
+test('a normal build shows the live bookings screen, with no sample data', async ({ page }) => {
   await mockApi(page, { status: 200, role: 'admin' });
   await gotoLocale(page, '/admin/bookings');
-  await expect(page.getByText('Bookings today')).toBeVisible();
-  await expect(page.getByText('Revenue today')).toBeVisible();
-  await expect(page.getByText('Sample data')).toHaveCount(0);
-  await expect(page.getByRole('tab')).toHaveCount(0);
-});
-
-test('without the mock flag a booking address says it is not available yet', async ({ page }) => {
-  await mockApi(page, { status: 200, role: 'admin' });
-  await gotoLocale(page, `/admin/bookings/${'0'.repeat(23)}1`);
-  await expect(page.getByText('Not available yet')).toBeVisible();
-  await expect(page.getByText('SA-TEST')).toHaveCount(0);
+  await expect(page.getByRole('tab', { name: /All/ })).toBeVisible();
+  await expect(page.getByText(/sample data|SA-TEST/i)).toHaveCount(0);
 });
 
 /** Release safety (PHASE2_PLAN): a build without the mock flag is a working admin panel. */
@@ -228,14 +232,12 @@ test('the menu lists only screens that exist, at the addresses they always had',
   expect(hrefs).toEqual(screens.map((screen) => `/en${screen.path}`));
 });
 
-for (const path of ['/admin/dashboard', '/admin/calendar', '/admin/customers', '/admin/team']) {
-  test(`${path} has no screen yet and says so`, async ({ page }) => {
-    await mockApi(page, { status: 200, role: 'admin' });
-    await gotoLocale(page, path);
-    await expect(page.getByText('Not available yet')).toBeVisible();
-    await expect(page.getByText('Page not found')).toHaveCount(0);
-  });
-}
+test('/admin/dashboard has no screen and says so', async ({ page }) => {
+  await mockApi(page, { status: 200, role: 'admin' });
+  await gotoLocale(page, '/admin/dashboard');
+  await expect(page.getByText('Not available yet')).toBeVisible();
+  await expect(page.getByText('Page not found')).toHaveCount(0);
+});
 
 test('nothing on a normal build talks about sample data', async ({ page }) => {
   await mockApi(page, { status: 200, role: 'admin' });
@@ -249,12 +251,54 @@ test('nothing on a normal build talks about sample data', async ({ page }) => {
 test.describe('the phone bottom bar in a build without the flag', () => {
   test.use({ viewport: { width: 390, height: 844 } });
 
-  test('has no dead entry: Bookings and More only', async ({ page }) => {
+  test('has no dead entry: Today, Bookings and More', async ({ page }) => {
     await mockApi(page, { status: 200, role: 'admin' });
     await gotoLocale(page, '/admin/settings');
     const bar = page.getByRole('navigation', { name: 'Shortcuts' });
-    await expect(bar.getByRole('link')).toHaveText(['Bookings']);
-    await expect(bar.getByRole('link')).toHaveAttribute('href', '/en/admin/bookings-classic');
+    await expect(bar.getByRole('link')).toHaveText(['Today', 'Bookings']);
+    await expect(bar.getByRole('link').last()).toHaveAttribute('href', '/en/admin/bookings');
     await expect(bar.getByRole('button', { name: 'More' })).toBeVisible();
   });
+});
+
+test('a member switched off while the admin is open lands on log in, once', async ({ page }) => {
+  await mockApi(page, { status: 401 });
+  const calls = { gate: 0 };
+  const arrivals: string[] = [];
+  page.on('request', (request) => {
+    if (new URL(request.url()).pathname === '/v1/admin/me') calls.gate += 1;
+  });
+  page.on('framenavigated', (frame) => {
+    const path = new URL(frame.url()).pathname;
+    if (frame === page.mainFrame() && arrivals.at(-1) !== path) arrivals.push(path);
+  });
+  await page.addInitScript(() => localStorage.setItem('sa_session', '1'));
+
+  await gotoLocale(page, '/admin/products');
+
+  await expect(page).toHaveURL(/\/en\/login\?next=%2Fadmin%2Fproducts$/);
+  await expect(page.locator('main form input[type=password]')).toBeVisible();
+  await page.waitForTimeout(1500);
+  expect(arrivals).toEqual(['/en/admin/products', '/en/login']);
+  expect(calls.gate).toBeLessThanOrEqual(2);
+});
+
+test('an export too large to make says what to do', async ({ page }) => {
+  await mockApi(page, { status: 200, role: 'admin' });
+  await page.route('**/v1/admin/payments**', (route) =>
+    route.request().url().includes('export.csv')
+      ? route.fulfill({ status: 422, json: { statusCode: 422, code: 'EXPORT_TOO_LARGE' } })
+      : route.fulfill({
+          json: {
+            items: [],
+            total: 0,
+            page: 1,
+            pageSize: 25,
+            totals: { collectedMinor: 0, refundedMinor: 0, dueMinor: 0 },
+          },
+        }),
+  );
+  await gotoLocale(page, '/admin/payments');
+  await page.getByRole('button', { name: /Export/ }).click();
+  await expect(page.getByRole('status').filter({ hasText: 'Narrow the filters' })).toBeVisible();
 });

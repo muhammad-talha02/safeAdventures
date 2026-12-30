@@ -1,6 +1,10 @@
 import { expect, test, type Page } from '@playwright/test';
-import { mergeSiteSettings } from '@safeadventures/shared';
+import { defaultBusinessSettings, mergeSiteSettings } from '@safeadventures/shared';
+import { tourDetailStrings } from '../src/components/admin/tours/detail/strings';
+import { createTourFixtures, SAMPLE_SERVICES } from '../src/lib/admin-api/tours/fixtures';
+import { oneBooking, paidBooking } from './booking-answers';
 import { gotoLocale } from './helpers';
+import { staffProfile } from './staff-profile';
 
 /**
  * The access cookie lasts 15 minutes. Each screen is opened, the cookie is then "expired" (the mock
@@ -21,29 +25,8 @@ const category = {
   description: text('Dunes'),
   order: 1,
 };
-const product = {
-  id: 'p1',
-  slug: 'test-safari',
-  type: 'experience',
-  categorySlug: 'desert-safaris',
-  status: 'published',
-  order: 1,
-  featured: false,
-  title: text('Test Safari'),
-  summary: text('Summary'),
-  description: text('Description'),
-  highlights: [],
-  inclusions: [],
-  exclusions: [],
-  importantInfo: [],
-  badges: [],
-  imageKey: 'dune-bashing',
-  durationMinutes: 360,
-  fromPriceMinor: 12900,
-  vehicle: null,
-  variants: [],
-  addons: [],
-};
+const tour = createTourFixtures()[0]!;
+const tourPath = `/v1/admin/catalog/products/${tour.id}`;
 const post = {
   _id: 'b1',
   slug: 'test-post',
@@ -54,28 +37,34 @@ const post = {
   publishedAt: '2026-01-01',
   relatedProductSlugs: [],
 };
-const order = {
-  id: 'o1',
-  reference: 'SA-10001',
-  email: 'guest01@example.test',
-  status: 'confirmed',
-  totalMinor: 12900,
-};
+const bookingPath = `/v1/admin/orders/${paidBooking.id}`;
 
 function answer(path: string) {
   if (path === '/v1/me') return profile;
-  if (path === '/v1/admin/summary')
-    return { bookingsToday: 1, revenueTodayMinor: 12900, topProducts: [] };
-  if (path === '/v1/admin/orders') return [order];
-  if (path === '/v1/admin/site') return mergeSiteSettings({});
+  if (path === '/v1/admin/me') return staffProfile();
+  if (path === '/v1/admin/orders') return oneBooking;
+  if (path === bookingPath) return paidBooking;
+  if (path === `${bookingPath}/cancel`) return { status: 'refunded', refundMinor: 100 };
+  if (path === '/v1/admin/site') {
+    // As the API answers: the business settings and their version come with the rest.
+    const business = defaultBusinessSettings();
+    return { ...mergeSiteSettings({}), business, updatedAt: '2027-01-01T00:00:00.000Z' };
+  }
   if (path === '/v1/admin/catalog/categories') return [category];
-  if (path === '/v1/admin/catalog/products') return [product];
+  if (path === '/v1/admin/catalog/products') return [tour];
+  if (path === tourPath) return tour;
+  if (path === '/v1/admin/catalog/services') return SAMPLE_SERVICES;
   if (path === '/v1/admin/posts') return [post];
   return {};
 }
 
 async function mockSession(page: Page) {
-  const session = { isExpired: false, refreshes: 0, writes: [] as string[] };
+  const session = {
+    isExpired: false,
+    refreshes: 0,
+    writes: [] as string[],
+    bodies: [] as object[],
+  };
   await page
     .context()
     .addCookies([{ name: 'sa_consent', value: '1', url: 'http://localhost:3100' }]);
@@ -88,7 +77,10 @@ async function mockSession(page: Page) {
       return route.fulfill({ json: {} });
     }
     if (session.isExpired) return route.fulfill({ status: 401, json: {} });
-    if (request.method() !== 'GET') session.writes.push(`${request.method()} ${path}`);
+    if (request.method() !== 'GET') {
+      session.writes.push(`${request.method()} ${path}`);
+      session.bodies.push(request.postDataJSON() ?? {});
+    }
     return route.fulfill({ json: answer(path) });
   });
   return session;
@@ -100,7 +92,7 @@ const saves = [
     button: 'Save service',
     write: 'PATCH /v1/admin/catalog/categories/c1',
   },
-  { path: '/admin/settings', button: 'Save site settings', write: 'PUT /v1/admin/site' },
+  { path: '/admin/settings/website', button: 'Save site settings', write: 'PUT /v1/admin/site' },
   { path: '/admin/content/home', button: 'Save home page', write: 'PUT /v1/admin/site' },
   { path: '/admin/content/website-text', button: 'Save text', write: 'PUT /v1/admin/site' },
 ];
@@ -115,16 +107,20 @@ for (const screen of saves) {
     await save.click();
     await expect.poll(() => session.writes).toEqual([screen.write]);
     expect(session.refreshes).toBe(1);
+    // An earlier form never sends the business settings back.
+    expect(Object.keys(session.bodies[0]!)).not.toContain('business');
+    expect(Object.keys(session.bodies[0]!)).not.toContain('updatedAt');
   });
 }
 
-test('the product editor saves after the access cookie expired', async ({ page }) => {
+test('a tour is changed after the access cookie expired', async ({ page }) => {
   const session = await mockSession(page);
-  await gotoLocale(page, '/admin/products');
-  await page.getByRole('button', { name: 'Edit' }).click();
+  await gotoLocale(page, `/admin/products/${tour.id}`);
+  const hide = page.getByRole('button', { name: tourDetailStrings.hide, exact: true });
+  await expect(hide).toBeVisible();
   session.isExpired = true;
-  await page.getByRole('button', { name: 'Save changes' }).first().click();
-  await expect.poll(() => session.writes).toEqual(['PATCH /v1/admin/catalog/products/p1']);
+  await hide.click();
+  await expect.poll(() => session.writes).toEqual([`PATCH ${tourPath}`]);
   expect(session.refreshes).toBe(1);
 });
 
@@ -140,13 +136,15 @@ test('the journal saves after the access cookie expired', async ({ page }) => {
 
 test('cancel and refund reaches the API after the access cookie expired', async ({ page }) => {
   const session = await mockSession(page);
-  await gotoLocale(page, '/admin/bookings-classic');
-  const cancel = page.getByRole('button', { name: /cancel/i }).filter({ hasText: /refund/i });
-  await expect(cancel).toBeVisible();
+  await gotoLocale(page, `/admin/bookings/${paidBooking.id}`);
+  await page.getByRole('button', { name: 'Cancel booking and refund' }).click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByRole('radio', { name: /Part of it/ }).check();
+  await dialog.getByLabel('Amount to refund, AED').fill('1');
+  await dialog.getByLabel('Reason').fill('Guest asked');
   session.isExpired = true;
-  await cancel.click();
-  await page.getByRole('button', { name: 'Yes, cancel booking' }).click();
-  await expect.poll(() => session.writes).toEqual(['POST /v1/admin/orders/o1/cancel']);
+  await dialog.getByRole('button', { name: 'Yes, cancel booking' }).click();
+  await expect.poll(() => session.writes).toEqual([`POST ${bookingPath}/cancel`]);
   expect(session.refreshes).toBe(1);
 });
 
@@ -155,9 +153,10 @@ test('the bookings screen loads with an expired access cookie', async ({ page })
   await page.addInitScript(() => localStorage.setItem('sa_session', '1'));
   // Expire as soon as the gate has let the staff member in.
   page.on('response', (response) => {
-    if (response.url().endsWith('/v1/me') && session.refreshes === 0) session.isExpired = true;
+    const isGate = /\/v1\/(admin\/)?me$/.test(response.url());
+    if (isGate && session.refreshes === 0) session.isExpired = true;
   });
-  await gotoLocale(page, '/admin/bookings-classic');
-  await expect(page.getByText('SA-10001')).toBeVisible();
+  await gotoLocale(page, '/admin/bookings');
+  await expect(page.getByText(paidBooking.reference).first()).toBeVisible();
   expect(session.refreshes).toBe(1);
 });

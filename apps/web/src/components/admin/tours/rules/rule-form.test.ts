@@ -8,6 +8,7 @@ const shared = { id: '1'.repeat(24), prices: [{ paxType: 'adult' as const, amoun
 const stored: PriceRuleRecord = {
   id: '0'.repeat(24),
   variantId: '1'.repeat(24),
+  updatedAt: '2027-01-01T08:00:00.000Z',
   paxType: 'adult',
   amountMinor: 14900,
   validFrom: '2027-01-01',
@@ -44,10 +45,12 @@ test('an edit sends only what changed; an emptied condition is cleared with null
   const form = ruleFormOf(stored);
   assert.equal(ruleChangeOf(stored, form), null);
   assert.deepEqual(ruleChangeOf(stored, { ...form, validTo: '', days: [] })?.request, {
+    updatedAt: stored.updatedAt,
     validTo: null,
     daysOfWeek: null,
   });
   assert.deepEqual(ruleChangeOf(stored, { ...form, mode: 'percent', value: '10' })?.request, {
+    updatedAt: stored.updatedAt,
     amountMinor: null,
     percent: 10,
   });

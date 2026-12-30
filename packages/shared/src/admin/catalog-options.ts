@@ -9,7 +9,7 @@
  * `ADULTS_ONLY_MINIMUM_AGE`).
  */
 import { z } from 'zod';
-import { amountMinorSchema, objectIdSchema, slotSchema } from './common';
+import { amountMinorSchema, objectIdSchema, slotSchema, timestampSchema } from './common';
 import { localizedText } from './catalog-values';
 import { PRICE_PAX_TYPES } from './price-rules';
 
@@ -21,6 +21,15 @@ export const STANDARD_AGE_RULES = {
 export const ADULTS_ONLY_MINIMUM_AGE = 16;
 
 export const VARIANT_KINDS = ['shared', 'private', 'vip'] as const;
+
+/** Why changing a package can be refused: saved meanwhile, or capacity under what is taken. */
+export const VARIANT_REFUSALS = [
+  'version_conflict',
+  'below_taken',
+  /** A published tour keeps at least one package on sale with a price. */
+  'no_priced_package',
+] as const;
+export type VariantRefusal = (typeof VARIANT_REFUSALS)[number];
 
 /** One price per guest type; only a child or an infant may be free. */
 const priceListSchema = z
@@ -60,7 +69,7 @@ const variantFields = z
 const isOrdered = (limits: { minPax?: number; maxPax?: number }) =>
   !limits.minPax || !limits.maxPax || limits.minPax <= limits.maxPax;
 const orderProblem = { message: 'The maximum is below the minimum', path: ['maxPax'] };
-const isChange = (change: object) => Object.keys(change).length > 0;
+const isChange = (change: object) => Object.keys(change).some((key) => key !== 'updatedAt');
 
 interface Guests {
   kind?: (typeof VARIANT_KINDS)[number];
@@ -119,7 +128,7 @@ export type CreateVariantRequest = z.infer<typeof createVariantRequestSchema>;
  */
 export const updateVariantRequestSchema = variantFields
   .partial()
-  .extend({ isActive: z.boolean().optional() })
+  .extend({ isActive: z.boolean().optional(), updatedAt: timestampSchema })
   .refine(isChange, 'Nothing to change')
   .refine(isOrdered, orderProblem);
 export type UpdateVariantRequest = z.infer<typeof updateVariantRequestSchema>;
@@ -129,6 +138,8 @@ export const variantSchema = variantFields.extend({
   id: objectIdSchema,
   slug: z.string(),
   isActive: z.boolean(),
+  /** The version a change is made on. */
+  updatedAt: timestampSchema,
 });
 export type Variant = z.infer<typeof variantSchema>;
 

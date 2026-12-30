@@ -23,7 +23,7 @@ export const customerStrings = {
     bookings: 'Bookings',
     spend: 'Lifetime spend',
     trip: 'Next or last trip',
-    source: 'First channel',
+    source: 'Latest channel',
   },
   sourceNames: { web: 'Website' },
   none: 'No customers match.',

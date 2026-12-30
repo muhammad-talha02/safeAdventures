@@ -57,6 +57,8 @@ export const orderDetailSchema = z
     id: objectIdSchema,
     reference: z.string().min(1),
     bookedAt: timestampSchema,
+    /** The booking's version: a pickup change sends it back. */
+    updatedAt: timestampSchema,
     status: z.enum(ORDER_STATUSES),
     source: z.enum(ORDER_SOURCES),
     paymentMode: z.enum(PAYMENT_MODES),
@@ -81,6 +83,7 @@ export const orderDetailSchema = z
       .strict(),
     /** Money already returned; what can still be refunded is the amount paid minus this. */
     refundedMinor: amountMinorSchema,
+    pendingRefundMinor: amountMinorSchema,
     cancelReason: z.string().nullable(),
     payments: z.array(
       z

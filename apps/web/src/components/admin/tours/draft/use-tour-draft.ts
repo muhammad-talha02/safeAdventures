@@ -51,6 +51,11 @@ export function useTourDraft(tour: Product, onSaved: () => void) {
   const edits = rebasedEdits(typed.edits, typed.froms, base);
   const [errors, setErrors] = useState<FieldErrors>({});
   const [isSlugTaken, setSlugTaken] = useState(false);
+  // Someone else saved between the read and the write of the last save.
+  const [isStale, setStale] = useState(false);
+  const [isBelowTaken, setBelowTaken] = useState(false);
+  // The last priced package of a published tour was to be switched off.
+  const [isLastPriced, setLastPriced] = useState(false);
   // Lists the last save left out because someone else had changed them.
   const [conflicts, setConflicts] = useState<readonly DraftField[]>([]);
   const [isCheckingPhoto, setCheckingPhoto] = useState(false);
@@ -71,6 +76,9 @@ export function useTourDraft(tour: Product, onSaved: () => void) {
     setTyped({ edits: {}, froms: {} });
     setErrors({});
     setSlugTaken(false);
+    setStale(false);
+    setBelowTaken(false);
+    setLastPriced(false);
     setConflicts([]);
     packages.discard();
     reset();
@@ -106,6 +114,9 @@ export function useTourDraft(tour: Product, onSaved: () => void) {
     }
     let latest: Product | null = null;
     setConflicts([]);
+    setStale(false);
+    setBelowTaken(false);
+    setLastPriced(false);
     const result = await run(async () => {
       const client = await toursClient();
       // Read again before sending a text: someone may have changed its other language.
@@ -130,7 +141,13 @@ export function useTourDraft(tour: Product, onSaved: () => void) {
       return rest.result;
     });
     if (result && !result.ok) {
-      setSlugTaken(result.error === 'refused' && result.reason === 'slug_taken');
+      const reason = result.error === 'refused' ? result.reason : undefined;
+      setSlugTaken(reason === 'slug_taken');
+      setStale(reason === 'version_conflict');
+      setBelowTaken(reason === 'below_taken');
+      setLastPriced(reason === 'no_priced_package');
+      // Read again, so the next save is made on what is there now. The edits stay.
+      if (reason === 'version_conflict') onSaved();
     }
     // Reading again after nothing was saved would only risk losing what is typed.
     if (latest === null) return;
@@ -158,6 +175,9 @@ export function useTourDraft(tour: Product, onSaved: () => void) {
     isBusy: isBusy || isCheckingPhoto,
     error,
     isSlugTaken,
+    isStale,
+    isBelowTaken,
+    isLastPriced,
     conflictNames: conflicts
       .filter((field) => field in changes)
       .map((field) => draftStrings.fields[field]),

@@ -9,6 +9,10 @@ import {
 import { cartPayload } from './mock-cart';
 
 const locales: Locale[] = ['en', 'ar'];
+const BELOW_MINIMUM = {
+  en: 'This code would leave a total below AED 2, the minimum card charge.',
+  ar: 'سيجعل هذا الرمز الإجمالي أقل من درهمين، وهو الحد الأدنى للدفع بالبطاقة.',
+};
 const isDesktop = (page: Page) => page.viewportSize()!.width >= 1024;
 
 async function open(page: Page, locale: Locale, empty = false) {
@@ -38,6 +42,8 @@ async function open(page: Page, locale: Locale, empty = false) {
     if (route.request().method() === 'DELETE') promo = null;
     else {
       const code = String(route.request().postDataJSON()?.code ?? '').toUpperCase();
+      if (code === 'ALMOSTALL')
+        return route.fulfill({ status: 400, json: { message: 'PROMO_BELOW_MINIMUM' } });
       if (code !== 'WELCOME10' && code !== 'ZERO')
         return route.fulfill({ status: 400, json: { message: 'PROMO_INVALID' } });
       promo = code;
@@ -121,6 +127,28 @@ for (const locale of locales) {
       await expect(remove).toBeVisible();
     });
 
+    test('a code leaving too little for a card says why, on apply and on a saved code', async ({
+      page,
+    }) => {
+      await open(page, locale);
+      await page.locator('#promo').fill('almostall');
+      await page.locator('#promo').press('Enter');
+      await expect(
+        page.getByRole('alert').filter({ hasText: BELOW_MINIMUM[locale] }),
+      ).toBeVisible();
+      // Saved earlier, and the cart has changed under it since.
+      await page.route('**/v1/cart', (route) =>
+        route.fulfill({
+          json: { ...cartPayload('ZERO'), isPromoBelowMinimum: true },
+        }),
+      );
+      await page.reload();
+      await expect(
+        page.getByRole('alert').filter({ hasText: BELOW_MINIMUM[locale] }),
+      ).toBeVisible();
+      await expect(page.locator('aside')).not.toContainText(/takes effect|يسري عندما/);
+    });
+
     test('a code that earns nothing says it is saved, shows no AED 0 line and keeps the total', async ({
       page,
     }) => {
@@ -182,6 +210,30 @@ for (const locale of locales) {
       });
       await page.locator('article').first().locator('button').click();
       await expect.poll(() => refreshed).toBe(true);
+    });
+
+    test('a switched-off extra is named, and its trip is not listed at zero', async ({ page }) => {
+      const payload = cartPayload(null);
+      const [first, second] = payload.items;
+      const stale = {
+        ...second!,
+        quote: { ok: false, errors: ['ADDON_UNKNOWN'], subtotalMinor: 0, lines: [] },
+      };
+      await page
+        .context()
+        .addCookies([{ name: 'sa_consent', value: '1', url: 'http://localhost:3100' }]);
+      await page.route('**/v1/cart', (route) =>
+        route.fulfill({ json: { ...payload, items: [first, stale] } }),
+      );
+      await page.route('**/v1/catalog/products/*', (route) =>
+        route.fulfill({ json: { addons: [] } }),
+      );
+      await gotoLocale(page, '/cart', locale);
+
+      await expect(page.locator('main article').nth(1).getByRole('alert')).toContainText(
+        /extra you chose|إضافة اخترتموها/,
+      );
+      await expect(page.getByRole('main')).not.toContainText(/(AED|د\.إ\.?)\s*0\.00|٠٫٠٠/);
     });
 
     test('an unreachable cart API shows a message with Try again, not an empty page', async ({

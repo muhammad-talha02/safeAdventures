@@ -32,8 +32,10 @@ export const teamStrings = {
   fields: { name: 'Name', email: 'Email', staffRole: 'Role' },
   errors: { name: 'Enter their name.', email: 'Enter a valid email address.' },
   send: 'Send invitation',
+  mailFailed: (name: string) =>
+    `${name} was added, but the invitation email could not be sent. Ask them to use “Forgot password” on the login page.`,
   refusals: {
-    email_taken: 'This address is already on the team.',
+    email_taken: 'This address already has an account.',
     own_account: 'You cannot change your own account.',
     last_owner: 'The team must keep at least one active owner.',
   },

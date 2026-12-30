@@ -17,6 +17,10 @@ export const isoDateSchema = z
 /** A moment in time, ISO 8601 with its offset. */
 export const timestampSchema = z.string().datetime({ offset: true });
 
+/** Why a change can be refused when someone else saved the record after it was read. */
+export const VERSION_REFUSALS = ['version_conflict'] as const;
+export type VersionRefusal = (typeof VERSION_REFUSALS)[number];
+
 export const amountMinorSchema = z.number().int().nonnegative().safe();
 /** Admin money is always the base currency: totals and charges are stored in AED. */
 export const baseCurrencySchema = z.literal(BASE_CURRENCY);
@@ -29,6 +33,7 @@ export const paxSchema = z
 
 export const PAGE_SIZE_DEFAULT = 25;
 export const PAGE_SIZE_MAX = 100;
+export const PAGE_MAX = 1000;
 
 /**
  * The rule of every change request (PATCH, and the day update): a field that is left out stays as
@@ -43,7 +48,8 @@ export function clearable<Field extends z.ZodTypeAny>(field: Field) {
 export const listQuerySchema = z
   .object({
     q: z.string().trim().max(100).optional(),
-    page: z.coerce.number().int().positive().default(1),
+    /** Capped so no request can skip without bound (ADR 2). */
+    page: z.coerce.number().int().positive().max(PAGE_MAX).default(1),
     pageSize: z.coerce.number().int().positive().max(PAGE_SIZE_MAX).default(PAGE_SIZE_DEFAULT),
     /** A field name; a leading "-" reverses the order. */
     sort: z
@@ -70,8 +76,12 @@ export type Page<Item> = z.infer<ReturnType<typeof pageSchema<z.ZodType<Item>>>>
 export const apiErrorSchema = z
   .object({
     statusCode: z.number().int(),
+    /** What a screen decides on, e.g. `VERSION_CONFLICT`. `message` is for people. */
+    code: z.string().min(1),
     message: z.union([z.string(), z.array(z.string())]),
     error: z.string().optional(),
+    /** Which inputs were refused, when the request failed its schema. */
+    fields: z.array(z.object({ path: z.string(), message: z.string() }).strict()).optional(),
   })
   .strict();
 export type ApiError = z.infer<typeof apiErrorSchema>;

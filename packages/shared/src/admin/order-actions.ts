@@ -3,7 +3,7 @@
  * that returns money also needs `refunds.issue`.
  */
 import { z } from 'zod';
-import { amountMinorSchema } from './common';
+import { amountMinorSchema, timestampSchema } from './common';
 import { ORDER_STATUSES } from './orders';
 
 /**
@@ -14,12 +14,24 @@ export const cancelOrderRequestSchema = z
   .object({
     reason: z.string().trim().min(1).max(500),
     refundMinor: amountMinorSchema,
+    /** What the dialog showed could be refunded; if it has moved, staff are asked again. */
+    expectedRefundableMinor: amountMinorSchema,
   })
   .strict();
 export type CancelOrderRequest = z.infer<typeof cancelOrderRequestSchema>;
 
 /** Why the API may refuse a cancellation; screens word each one. */
-export const CANCEL_REFUSALS = ['refund_too_high'] as const;
+export const CANCEL_REFUSALS = [
+  'refund_too_high',
+  'cancel_in_progress',
+  /** The booking changed under the person cancelling it: the screen reads it again. */
+  'order_closed',
+  'provider_failed',
+  /** An earlier refund has just been confirmed: nothing new was sent. */
+  'refund_reconciled',
+  /** The refundable amount is not what the dialog showed: nothing was done. */
+  'refundable_changed',
+] as const;
 export type CancelRefusal = (typeof CANCEL_REFUSALS)[number];
 
 export const cancelOrderResponseSchema = z
@@ -27,9 +39,20 @@ export const cancelOrderResponseSchema = z
   .strict();
 export type CancelOrderResponse = z.infer<typeof cancelOrderResponseSchema>;
 
-/** `PATCH …/pickup`. Answers with what is now stored. The limits are the checkout's. */
+/** Why the API may refuse a pickup change: someone else changed the booking in the meantime. */
+export const PICKUP_REFUSALS = ['version_conflict'] as const;
+export type PickupRefusal = (typeof PICKUP_REFUSALS)[number];
+
+/**
+ * `PATCH …/pickup`. Answers with what is now stored. The limits are the checkout's. `updatedAt` is
+ * the booking's as it was read; the answer carries the new one.
+ */
 export const pickupRequestSchema = z
-  .object({ pickup: z.string().trim().max(200), requests: z.string().trim().max(500) })
+  .object({
+    pickup: z.string().trim().max(200),
+    requests: z.string().trim().max(500),
+    updatedAt: timestampSchema,
+  })
   .strict();
 export type PickupRequest = z.infer<typeof pickupRequestSchema>;
 export const pickupResponseSchema = pickupRequestSchema;

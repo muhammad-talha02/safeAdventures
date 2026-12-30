@@ -103,6 +103,7 @@ function orderOf(seed: Seed, index: number, now: Date): OrderDetail {
     id: hex(index + 1),
     reference: `SA-TEST00${number}`,
     bookedAt,
+    updatedAt: bookedAt,
     status,
     source: 'web',
     paymentMode,
@@ -120,6 +121,7 @@ function orderOf(seed: Seed, index: number, now: Date): OrderDetail {
       totalMinor,
     },
     refundedMinor: status === 'refunded' ? totalMinor : 0,
+    pendingRefundMinor: 0,
     cancelReason: status === 'cancelled' || status === 'refunded' ? 'Sample reason' : null,
     payments: [
       {

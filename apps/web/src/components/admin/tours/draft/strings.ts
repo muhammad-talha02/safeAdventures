@@ -12,6 +12,11 @@ export const draftStrings = {
     `Someone else changed ${names.join(', ')}. Your change to that was not saved.`,
   discardTheirs: 'Discard my change to it',
   slugTaken: 'Another tour already uses that web address.',
+  lastPriced: 'This is the last priced package on sale. Hide the tour first, then switch it off.',
+  belowTaken:
+    'A capacity is below the seats or vehicles already taken on a coming day, so that package was not saved.',
+  stale:
+    'Someone else changed this just now, so it was not saved. Save again to check your change against the latest.',
   photoNotLoaded: 'This photo could not be loaded.',
   fields: {
     title: 'Name',
@@ -19,6 +24,7 @@ export const draftStrings = {
     description: 'Description',
     durationMinutes: 'Duration',
     featured: 'Featured',
+    order: 'Sort order',
     slug: 'Web address',
     categorySlug: 'Service',
     confirmationType: 'Confirmation',
@@ -45,6 +51,7 @@ export const draftStrings = {
     description: 'The description is too long.',
     durationMinutes: 'Enter whole minutes, from 15 to 1440.',
     featured: 'This value is not valid.',
+    order: 'Enter a whole number from 0 to 9999.',
     slug: 'Use lowercase letters, numbers and dashes.',
     categorySlug: 'Choose a service.',
     confirmationType: 'Choose how bookings are confirmed.',
@@ -60,7 +67,7 @@ export const draftStrings = {
     itinerary: 'Up to 30 stops: titles of 200 characters, descriptions of 1500.',
     faqs: 'Up to 30 questions of 200 characters, answers of 1500.',
     imageKey: 'Use a library photo or a link starting with https://, at most 500 characters.',
-    vehicle: 'Give the vehicle in English, with names of up to 120 and 80 characters.',
+    vehicle: 'Give the model and class in English, 1 to 60 seats and 0 to 60 bags.',
     seoTitle: 'The search title has up to 120 characters.',
     seoDescription: 'The search description has up to 300 characters.',
   },

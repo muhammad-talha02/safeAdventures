@@ -2,6 +2,7 @@
 
 import { formatMoney, type OrderDetail, type Permission } from '@safeadventures/shared';
 import { useEffect, useRef, useState } from 'react';
+import { refundConfirmedText } from '@/components/admin/ui/strings';
 import { Button } from '@/components/ui/button';
 import { isMockDataEnabled } from '@/lib/admin-api/registry';
 import { cancelOptionsFor } from './cancel-choices';
@@ -20,20 +21,33 @@ export function CancelAction({
 }) {
   const [isOpen, setOpen] = useState(false);
   const [refunded, setRefunded] = useState<number | null>(null);
+  const [isChanged, setChanged] = useState(false);
+  // Why the API would not act, and what had been given back when it said so.
+  const [stale, setStale] = useState<{ why: 'reconciled' | 'moved'; from: number } | null>(null);
   const outcome = useRef<HTMLParagraphElement>(null);
   const options = cancelOptionsFor(order, permissions);
   // The dialog hands focus back to the button; the button leaves when the refreshed order
   // arrives, and only then does focus move to the outcome.
-  const hasClosed = refunded !== null && !options;
+  const hasClosed = ((refunded !== null || isChanged) && !options) || stale !== null;
   useEffect(() => {
     if (hasClosed) outcome.current?.focus();
   }, [hasClosed]);
+  const gone = order.refundedMinor - (stale?.from ?? order.refundedMinor);
 
   return (
     <div className="mt-4 space-y-2">
-      {refunded !== null ? (
+      {stale ? (
         <p ref={outcome} role="status" tabIndex={-1} className="text-sm font-bold">
-          {words.cancelDone(formatMoney(refunded, 'AED', 'en'), isMockDataEnabled)}
+          {stale.why === 'moved'
+            ? words.refundableMoved
+            : refundConfirmedText(gone > 0 ? formatMoney(gone, 'AED', 'en') : undefined)}
+        </p>
+      ) : null}
+      {refunded !== null || isChanged ? (
+        <p ref={outcome} role="status" tabIndex={-1} className="text-sm font-bold">
+          {refunded !== null
+            ? words.cancelDone(formatMoney(refunded, 'AED', 'en'), isMockDataEnabled)
+            : words.bookingChanged}
         </p>
       ) : null}
       {options ? (
@@ -41,7 +55,11 @@ export function CancelAction({
           variant="outline"
           size="sm"
           className="w-full text-danger"
-          onClick={() => setOpen(true)}
+          onClick={() => {
+            setChanged(false);
+            setStale(null);
+            setOpen(true);
+          }}
         >
           {words.cancel[options.action]}
         </Button>
@@ -54,6 +72,16 @@ export function CancelAction({
           onCancelled={(refundMinor) => {
             setOpen(false);
             setRefunded(refundMinor);
+            onCancelled();
+          }}
+          onStale={(why) => {
+            setOpen(false);
+            setStale({ why, from: order.refundedMinor });
+            onCancelled();
+          }}
+          onBookingChanged={() => {
+            setOpen(false);
+            setChanged(true);
             onCancelled();
           }}
         />

@@ -12,23 +12,19 @@ import {
   seedPromos,
 } from '@safeadventures/shared';
 import { Model } from 'mongoose';
+import { InventoryHorizonService } from '../commerce/inventory-horizon.service';
 import {
   Addon,
   BlogPost,
   Category,
   City,
-  Inventory,
   Product,
   Promo,
   SiteSetting,
   User,
   Variant,
 } from '../schemas';
-
-function addDays(iso: string, days: number): string {
-  const [year, month, day] = iso.split('-').map((part) => Number(part));
-  return new Date(Date.UTC(year, (month ?? 1) - 1, (day ?? 1) + days)).toISOString().slice(0, 10);
-}
+import { identifiedRules } from '../catalog/price-rule-identity';
 
 @Injectable()
 export class SeedService implements OnApplicationBootstrap {
@@ -42,7 +38,7 @@ export class SeedService implements OnApplicationBootstrap {
     @InjectModel(Product.name) private readonly products: Model<Product>,
     @InjectModel(Variant.name) private readonly variants: Model<Variant>,
     @InjectModel(Addon.name) private readonly addons: Model<Addon>,
-    @InjectModel(Inventory.name) private readonly inventory: Model<Inventory>,
+    private readonly horizon: InventoryHorizonService,
     @InjectModel(BlogPost.name) private readonly posts: Model<BlogPost>,
     @InjectModel(Promo.name) private readonly promos: Model<Promo>,
     @InjectModel(SiteSetting.name) private readonly settings: Model<SiteSetting>,
@@ -105,8 +101,11 @@ export class SeedService implements OnApplicationBootstrap {
         addons: undefined,
       });
       for (const variant of product.variants) {
-        const doc = await this.variants.create({ ...variant, productId: String(created._id) });
-        await this.ensureInventory(doc);
+        const priceRules = identifiedRules(variant.priceRules, new Date());
+        const fields = { ...variant, priceRules, productId: String(created._id) };
+        const doc = await this.variants.create(fields);
+        const days = this.config.getOrThrow<number>('BOOKING_HORIZON_DAYS');
+        await this.horizon.fillPackages([doc], new Date(), days);
       }
       if (product.addons.length) {
         await this.addons.insertMany(
@@ -198,31 +197,5 @@ export class SeedService implements OnApplicationBootstrap {
       updated += result.modifiedCount;
     }
     if (updated) this.logger.log(`Added desert card details to ${updated} products`);
-  }
-
-  /** Make sure a variant has bookable slots for the coming days. Existing rows keep their bookings. */
-  async ensureInventory(
-    variant: { _id: unknown; slots: string[]; capacity: number; cutoffMinutes: number },
-    days = 60,
-  ) {
-    const today = new Date(Date.now() + 4 * 60 * 60 * 1000).toISOString().slice(0, 10);
-    const variantId = String(variant._id);
-    const ops = [];
-    for (let day = 0; day < days; day += 1) {
-      const date = addDays(today, day);
-      for (const slot of variant.slots) {
-        ops.push({
-          updateOne: {
-            filter: { variantId, date, slot },
-            update: {
-              $setOnInsert: { booked: 0, held: 0, blocked: false },
-              $set: { capacity: variant.capacity, cutoffMinutes: variant.cutoffMinutes },
-            },
-            upsert: true,
-          },
-        });
-      }
-    }
-    if (ops.length) await this.inventory.bulkWrite(ops);
   }
 }

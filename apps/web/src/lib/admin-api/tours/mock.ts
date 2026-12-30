@@ -4,12 +4,14 @@ import {
   updateProductRequestSchema,
   type CreateProductRequest,
   type Product,
+  type ProductRefusal,
 } from '@safeadventures/shared';
 import { failed, refused, succeeded } from '../client-result.ts';
 import type { MockOptions } from '../mock-server.ts';
 import type { TourRecordsClient } from './client.ts';
 import { SAMPLE_SERVICES } from './fixtures.ts';
 import { createTourStore, freeName, titled, type TourStore } from './mock-store.ts';
+import { nextVersion } from './next-version.ts';
 
 const slugTaken = () => refused('slug_taken' as const);
 
@@ -18,6 +20,7 @@ function newTour(request: CreateProductRequest, id: string, order: number): Prod
     ...request,
     id,
     order,
+    updatedAt: nextVersion(),
     status: 'hidden',
     featured: false,
     highlights: [],
@@ -48,12 +51,13 @@ function copiedTour(source: Product, { nextId, isSlugTaken, copyOf }: TourStore)
       id: nextId(),
       variantId: id,
     }));
-    return { ...variant, id, priceRules };
+    return { ...variant, id, priceRules, updatedAt: nextVersion() };
   });
   const { en, ar } = copy.title;
   return {
     ...copy,
     id: nextId(),
+    updatedAt: nextVersion(),
     slug,
     status: 'hidden',
     order: source.order + 1,
@@ -94,8 +98,13 @@ export function tourRecords(store: TourStore): TourRecordsClient {
         if (!request.success) return failed('refused');
         const { slug } = request.data;
         if (slug && isSlugTaken(slug, productId)) return slugTaken();
-        return server.onRow<Product>(productId, (tour) => {
-          const changed = { ...tour, ...request.data };
+        if (server.isEditedElsewhere()) store.editElsewhere(productId);
+        return server.onRow<Product, ProductRefusal>(productId, (tour) => {
+          if (request.data.updatedAt !== tour.updatedAt) return { refused: 'version_conflict' };
+          const isPublishing = request.data.status === 'published' && tour.status !== 'published';
+          if (isPublishing && tour.fromPriceMinor === 0) return { refused: 'no_priced_package' };
+          const updatedAt = nextVersion(tour.updatedAt);
+          const changed = { ...tour, ...request.data, updatedAt };
           return { row: changed, data: copyOf(changed) };
         });
       }),

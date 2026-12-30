@@ -3,6 +3,7 @@
 /** The "Site and sections" screen, moved from the old console; restyled in its Phase 2 task. */
 import type { SiteSettings } from '@safeadventures/shared';
 import { useEffect, useState } from 'react';
+import { websiteOnly } from '@/lib/website-only';
 import { api, Status } from '../../admin-kit';
 import { Button } from '../../ui/button';
 import { AnnouncementCard } from './announcement-card';
@@ -20,8 +21,9 @@ export function SiteSettingsForm() {
   if (!settings) return null;
 
   async function save() {
+    if (!settings) return;
     try {
-      setSettings(await api<SiteSettings>('/admin/site', 'PUT', settings));
+      setSettings(await api<SiteSettings>('/admin/site', 'PUT', websiteOnly(settings)));
       setMessage({ ok: true, text: 'Site settings saved.' });
     } catch (error) {
       setMessage({ ok: false, text: (error as Error).message });

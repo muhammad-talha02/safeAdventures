@@ -18,7 +18,12 @@ export const paymentStrings = {
     refunded: 'Refunded',
     cancelled: 'Cancelled',
   },
-  providers: { stripe: 'Card', pay_on_arrival: 'Pay on arrival', dev: 'Test payment' },
+  providers: {
+    stripe: 'Card',
+    pay_on_arrival: 'Pay on arrival',
+    dev: 'Test payment',
+    free: 'No charge',
+  },
   table: 'Payments',
   columns: {
     when: 'When',
@@ -49,12 +54,22 @@ export const paymentStrings = {
   unknown: 'We could not confirm the refund. Reload the payments and check before trying again.',
   unread: 'The payments could not be read. Nothing can be sent until they are.',
   notRecorded: 'No refund was recorded. Sending it again is safe.',
+  pending: (amount: string) =>
+    `A refund of ${amount} is waiting for the payment provider to confirm it. Do not send it again.`,
+  pendingRow: (amount: string) => `Refund of ${amount} pending confirmation`,
+  moved: (left: string) =>
+    `The amount that can be refunded has changed. Nothing was sent. ${left} can be refunded now.`,
+  awaited: (amount: string) =>
+    `A refund of ${amount} is waiting for the payment provider to confirm it, and is not part of what you can refund here.`,
+  changed: (left: string) => `The refunds have changed. ${left} is left to refund.`,
   recorded: (left: string) => `A refund was recorded. ${left} is left to refund.`,
   close: 'Close',
   reload: 'Reload payments',
   refusals: {
     over_refundable: 'More than is left to refund. Nothing was refunded.',
     provider_failed: 'The payment provider refused. Nothing was refunded.',
+    refund_reconciled: 'An earlier refund has just been confirmed. Nothing new was sent.',
+    refundable_changed: 'The amount that can be refunded has changed. Nothing was sent.',
   },
   done: (amount: string, reference: string) => `Refunded ${amount} on ${reference}.`,
 } as const;

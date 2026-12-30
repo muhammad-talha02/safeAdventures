@@ -27,6 +27,18 @@ const norm = (value: string) => {
 };
 
 for (const locale of locales) {
+  // Fonts differ between devices and may not have loaded yet: the header must not depend on
+  // the exact width of its text. Slightly wider lettering stands in for a wider fallback font.
+  test(`${locale}: header still fits at 320 when its text renders wider`, async ({ page }) => {
+    await mockCart(page, 99);
+    await gotoLocale(page, '/contact', locale);
+    await page.setViewportSize({ width: 320, height: 800 });
+    await page.addStyleTag({ content: 'header * { letter-spacing: 1px !important; }' });
+    await assertNoOverflow(page, `${locale} header with wider text @320`);
+  });
+}
+
+for (const locale of locales) {
   test(`${locale}: header has no overflow at every width, with 99 cart items`, async ({ page }) => {
     await mockCart(page, 99);
     await gotoLocale(page, '/contact', locale);
@@ -116,9 +128,9 @@ for (const locale of locales) {
       const style = getComputedStyle(document.body);
       return { family: style.fontFamily, color: style.color };
     });
-    // next/font renames families (e.g. "__Plus_Jakarta_Sans_ab12"), so match loosely.
+    // next/font names the family after its variable (e.g. "plusJakartaSans"), so match loosely.
     expect(body.family.split(',')[0]).toMatch(
-      locale === 'ar' ? /IBM[ _]Plex[ _]Sans[ _]Arabic/i : /Plus[ _]Jakarta[ _]Sans/i,
+      locale === 'ar' ? /IBM[ _]?Plex[ _]?Sans[ _]?Arabic/i : /Plus[ _]?Jakarta[ _]?Sans/i,
     );
     expect(body.family).not.toMatch(/Anton|Bebas|Poppins/i);
     expect(norm(body.color)).toBe(rgb('#102a2c'));
@@ -127,6 +139,9 @@ for (const locale of locales) {
       rgb('#bf5322'),
     );
     expect(fontRequests.join('\n')).not.toMatch(/anton|bebas|poppins/i);
+    // The fonts ship with the site: none comes from Google or any other host.
+    expect(fontRequests.length).toBeGreaterThan(0);
+    for (const url of fontRequests) expect(new URL(url).origin).toBe(new URL(page.url()).origin);
     // Preloader is gone.
     expect(await page.evaluate(() => sessionStorage.getItem('sa_loaded'))).toBeNull();
   });

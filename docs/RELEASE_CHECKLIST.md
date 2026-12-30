@@ -34,9 +34,13 @@ Facts from the code. "Default now" is what runs when the variable is not set; "B
 | `ADMIN_EMAIL`, `ADMIN_PASSWORD` (API)                  | `apps/api/src/config/env.ts`                                               | `admin@safeadventures.test`, `SafeAdmin!2026`                                          | Production start is refused while `ADMIN_PASSWORD` is the default                                                                                                                                                                           |
 | `WEB_ORIGIN` (API)                                     | `apps/api/src/config/env.ts`                                               | `http://localhost:3000`                                                                | Used in the password-reset link                                                                                                                                                                                                             |
 | `JWT_ACCESS_SECRET`, `JWT_REFRESH_SECRET` (API)        | `apps/api/src/config/env.ts`                                               | `dev-access-secret-change-me`, `dev-refresh-secret-change-me`                          | Production start is refused while either starts with `dev-`                                                                                                                                                                                 |
+| `CUSTOMER_ID_SECRET` (API)                             | `apps/api/src/config/env.ts`                                               | development value                                                                      | Required in production: the API does not start without its own value. Set once and keep it                                                                                                                                                  |
+| `PROXY_SHARED_SECRET` (web and API)                    | `apps/api/src/config/env.ts`, `apps/web/src/app/v1/[...path]/route.ts`     | empty                                                                                  | Same value, 16+ characters, on both services, or all visitors share one rate limit                                                                                                                                                          |
 | `MONGO_MEMORY`, `MONGO_URI` (API)                      | `apps/api/src/config/env.ts`                                               | `true` (in-memory database)                                                            | Production start is refused while `MONGO_MEMORY=true`                                                                                                                                                                                       |
 
 The API refuses to start with `NODE_ENV=production` when `MONGO_MEMORY=true`, when a JWT secret starts with `dev-`, or when `ADMIN_PASSWORD` is the default (`superRefine` in `apps/api/src/config/env.ts`).
+
+**Purge old logs and clear stored refresh tokens: not applicable.** API logs used to hold session tokens (fixed in `778abd1` and `b2a0e8d`), but the owner confirms the site has never been deployed live, so no production logs exist.
 
 ## 2. Values still missing (hidden on the site until filled)
 
@@ -189,6 +193,16 @@ Update this table with the commit of each fix, and keep it until the fixes are i
 - Not tried against real Stripe (no test keys): do one test-mode payment, cancel and refund. The Redis queue was not tested either.
 - Owner to confirm: a payment made after the 15-minute hold expired is confirmed if seats are free and refunded if not (built as the default; no answer yet). A payment for a cancelled or replaced checkout is always refunded.
 - Owner to approve the new English "payment refunded" email.
+- Watch for a late-payment refund that keeps failing until Stripe stops redelivering (about 3 days): the money stays taken and nothing retries. Check payments that have `refundStartedAt` set and a status other than `refunded`.
+- Watch refunds left `pending` in the refund ledger. Two rare cases are not closed: (a) a server process frozen for minutes between its last check and the refund leaving; (b) a refund Stripe processes more than 2 minutes after our call timed out, once it has been written off. After go-live, compare Stripe's refunds with the ledger.
+
+**Before go-live, admin panel (Phase 2)**
+
+- Do one Stripe test-mode refund from the payments screen (part of an amount) and one staff cancel with a refund. Stripe has only been mocked.
+- The first start fills `customerKey` on older orders and accounts and enters older refunds in the ledger. Check the log for `Order backfill failed` or `Account key backfill failed`.
+- Payments CSV VAT: refunds are negative with negative VAT; unpaid, failed and cancelled rows have none. The accountant to confirm (OQ18).
+- Revenue is money collected online (owner's ruling): pay-on-the-day bookings show as due on the payments screen and add nothing to revenue or promo figures.
+- Lists capped at 200, newest first: promo codes, team, partner applications. The dashboard shows at most 50 alerts and 20 new applications, a booking 100 history entries.
 
 **Known after the fixes (S4, not blocking)**
 
@@ -197,6 +211,6 @@ Update this table with the commit of each fix, and keep it until the fixes are i
 
 **Also for the release PR description**
 
-- The new admin screens of Phase 2 run on sample data only. A production build refuses sample data, so this release shows the existing bookings, products, content and settings screens. Dashboard, calendar, customers, partners, payments, promos and team have no screen until their API exists.
+- Every admin screen (dashboard, bookings, tours, calendar, customers, partners, payments, promo codes, team, settings) now reads and writes the real API. A production build still refuses sample data.
 - Open owner items: missing values (section 2), claims to verify (section 3), owner questions (section 4 here, and `docs/PHASE2_PLAN.md` section 5 for the admin panel).
 - Accepted known issues and what was not verified: sections 6 and 7.

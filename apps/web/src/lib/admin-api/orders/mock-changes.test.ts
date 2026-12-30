@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import type { OrderDetail } from '@safeadventures/shared';
+import { refundableMinorOf, type OrderDetail } from '@safeadventures/shared';
 import { createOrderFixtures } from './fixtures.ts';
 import { cancelled } from './mock-changes.ts';
 
@@ -22,7 +22,11 @@ function withPayments(...statuses: Status[]): OrderDetail {
 }
 
 function after(before: OrderDetail, refundMinor: number) {
-  const result = cancelled(before, { reason: 'x', refundMinor }, now);
+  const result = cancelled(
+    before,
+    { reason: 'x', refundMinor, expectedRefundableMinor: refundableMinorOf(before) },
+    now,
+  );
   assert.ok(result);
   const { payments, paymentState } = result.order;
   return { statuses: payments.map((payment) => payment.status), paymentState };

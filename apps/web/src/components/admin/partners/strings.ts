@@ -36,5 +36,7 @@ export const partnerStrings = {
   },
   confirm: { approve: 'Approve', reject: 'Reject', ask: 'Record' },
   cancel: 'Cancel',
-  refusals: { already_decided: 'This application was already decided. Reload the page.' },
+  refusals: {
+    already_decided: 'This application was already decided. The card now shows that decision.',
+  },
 } as const;

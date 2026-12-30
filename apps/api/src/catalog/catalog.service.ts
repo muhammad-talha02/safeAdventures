@@ -2,11 +2,13 @@ import { Injectable, NotFoundException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { InjectModel } from '@nestjs/mongoose';
 import { cardVehicle, hasHotelPickup, remainingSeats, slotStart } from '@safeadventures/shared';
-import { Model } from 'mongoose';
+import { isValidObjectId, Model } from 'mongoose';
 import { catalogFilter } from './catalog.filters';
+import { ClosureRepository } from '../commerce/closures/closure.repository';
 import { InventoryHorizonService } from '../commerce/inventory-horizon.service';
 import { AvailabilityQuery, ListProductsQuery } from './dto';
 import { Addon, Category, City, Hold, Inventory, Product, Variant } from '../schemas';
+import { ON_SALE } from './on-sale';
 
 function idOf(doc: { _id: unknown }): string {
   return String(doc._id);
@@ -33,6 +35,7 @@ export class CatalogService {
     @InjectModel(Hold.name) private readonly holds: Model<Hold>,
     private readonly horizon: InventoryHorizonService,
     private readonly config: ConfigService,
+    private readonly closures: ClosureRepository,
   ) {}
 
   listCategories() {
@@ -77,7 +80,10 @@ export class CatalogService {
     if (query.duration === 'full') filter.durationMinutes = { $gt: 300 };
     if (query.rating) filter.ratingAvg = { $gte: query.rating };
     if (query.kind) {
-      const matched = await this.variants.find({ kind: query.kind }).select('productId').lean();
+      const matched = await this.variants
+        .find({ kind: query.kind, ...ON_SALE })
+        .select('productId')
+        .lean();
       filter._id = { $in: matched.map((item) => item.productId) };
     }
     const sort: Record<string, 1 | -1> =
@@ -101,8 +107,8 @@ export class CatalogService {
     ]);
     const ids = rows.map((row) => idOf(row));
     const [variantRows, addonRows] = await Promise.all([
-      this.variants.find({ productId: { $in: ids } }).lean(),
-      this.addons.find({ productId: { $in: ids } }).lean(),
+      this.variants.find({ productId: { $in: ids }, ...ON_SALE }).lean(),
+      this.addons.find({ productId: { $in: ids }, ...ON_SALE }).lean(),
     ]);
     return {
       items: rows.map((row) => this.toCard(row, categories, cities, variantRows, addonRows)),
@@ -122,8 +128,8 @@ export class CatalogService {
     const [categories, cities, variants, addons, related] = await Promise.all([
       this.listCategories(),
       this.listCities(),
-      this.variants.find({ productId: idOf(product) }).lean(),
-      this.addons.find({ productId: idOf(product) }).lean(),
+      this.variants.find({ productId: idOf(product), ...ON_SALE }).lean(),
+      this.addons.find({ productId: idOf(product), ...ON_SALE }).lean(),
       this.products
         .find({
           categoryId: product.categoryId,
@@ -137,8 +143,8 @@ export class CatalogService {
     ]);
     const relatedIds = related.map((row) => idOf(row));
     const [relatedVariants, relatedAddons] = await Promise.all([
-      this.variants.find({ productId: { $in: relatedIds } }).lean(),
-      this.addons.find({ productId: { $in: relatedIds } }).lean(),
+      this.variants.find({ productId: { $in: relatedIds }, ...ON_SALE }).lean(),
+      this.addons.find({ productId: { $in: relatedIds }, ...ON_SALE }).lean(),
     ]);
     return {
       ...this.toDetail(product, categories, cities, variants, addons),
@@ -149,14 +155,16 @@ export class CatalogService {
   }
 
   async availability(productId: string, query: AvailabilityQuery) {
-    const product = await this.products.findById(productId).lean();
+    const product = isValidObjectId(productId)
+      ? await this.products.findOne({ _id: productId, deletedAt: null }).lean()
+      : null;
     if (!product) throw new NotFoundException('Product not found');
     const horizonDays = this.config.getOrThrow<number>('BOOKING_HORIZON_DAYS');
     await this.horizon.ensureCurrentOrLog(new Date(), horizonDays);
     const from = query.from ?? dubaiToday();
     const to = query.to && query.to >= from ? query.to : addDays(from, 21);
     const cappedTo = to > addDays(from, 45) ? addDays(from, 45) : to;
-    const variants = await this.variants.find({ productId }).lean();
+    const variants = await this.variants.find({ productId, ...ON_SALE }).lean();
     const variantIds = variants.map((variant) => idOf(variant));
     const [rows, holdGroups] = await Promise.all([
       this.inventory
@@ -187,10 +195,14 @@ export class CatalogService {
       ]),
     );
     const requested = query.pax ?? 1;
+    const closed = await this.closures.closedDates(productId, { from, to: cappedTo });
     return {
       variants: variants.map((variant) => {
         const variantId = idOf(variant);
-        const mine = rows.filter((row) => row.variantId === variantId);
+        // Only the package's own times: a fill may have written one that has since been removed.
+        const mine = rows.filter(
+          (row) => row.variantId === variantId && variant.slots.includes(row.slot),
+        );
         const dates = [...new Set(mine.map((row) => row.date))].sort();
         return {
           variantId,
@@ -204,8 +216,9 @@ export class CatalogService {
                   {
                     capacity: row.capacity,
                     booked: row.booked,
+                    partnerHold: row.partnerHold,
                     activeHolds: held.get(`${variantId}|${date}|${row.slot}`) ?? 0,
-                    blocked: row.blocked,
+                    blocked: row.blocked || closed.has(date),
                     cutoffMinutes: row.cutoffMinutes,
                     start: start ?? new Date(0),
                   },

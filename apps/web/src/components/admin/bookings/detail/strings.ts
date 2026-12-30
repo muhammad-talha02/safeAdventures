@@ -52,9 +52,15 @@ export const detailStrings = {
   total: 'Total',
   vat: 'VAT included',
   paid: 'Paid',
+  refundPending: 'Refund pending confirmation',
   refunded: 'Refunded',
   refundable: 'Can still be refunded',
-  providers: { stripe: 'Card (Stripe)', pay_on_arrival: 'Pay on the day', dev: 'Test payment' },
+  providers: {
+    stripe: 'Card (Stripe)',
+    pay_on_arrival: 'Pay on the day',
+    dev: 'Test payment',
+    free: 'No charge',
+  },
   cancellation: 'Cancellation',
   cancelledBecause: 'Cancelled because',
   cancel: { cancel: 'Cancel booking', cancelAndRefund: 'Cancel booking and refund' },
@@ -82,7 +88,17 @@ export const detailStrings = {
     isSample
       ? `Cancelled in the sample data. Refund recorded: ${amount}. No money moved.`
       : `Cancelled. Refunded: ${amount}.`,
-  refundTooHigh: 'That is more than can still be refunded. Nothing was changed.',
+  cancelRefusals: {
+    refund_too_high: 'That is more than can still be refunded. Nothing was changed.',
+    cancel_in_progress:
+      'Another cancellation of this booking is under way. This one changed nothing. Wait a moment, then reload the page.',
+    provider_failed:
+      'The payment provider did not send the refund. Nothing was changed. You can try again.',
+  },
+  refundableMoved:
+    'The amount that can be refunded has changed. Nothing was done. Check the new figures and try again.',
+  bookingChanged:
+    'The booking changed while you were cancelling it, so this attempt cancelled nothing. It is shown here as it is now.',
   resend: 'Resend voucher',
   voucherOutcome: (isSent: boolean, isSample: boolean) => {
     if (isSent) return 'Voucher sent.';
@@ -93,6 +109,9 @@ export const detailStrings = {
   pickupBody: 'What the driver is told for this booking.',
   pickupField: 'Pickup hotel or address',
   requestsField: 'Requests',
+  pickupChanged:
+    'Someone else changed this booking while you were typing, so nothing was saved. Reload it, then make your change again.',
+  reload: 'Reload booking',
   save: 'Save',
   addNote: 'Add note',
   noteField: 'Internal note',

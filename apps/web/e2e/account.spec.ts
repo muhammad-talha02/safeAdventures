@@ -153,6 +153,26 @@ for (const locale of locales) {
       await expect(page.locator('article')).toHaveCount(0);
     });
 
+    test('a cancel held up by an unconfirmed refund asks to try again shortly', async ({
+      page,
+    }) => {
+      await mockAccount(page);
+      await page.route('**/v1/orders/o1/cancel', (route) =>
+        route.fulfill({ status: 409, json: { statusCode: 409, code: 'REFUND_UNCONFIRMED' } }),
+      );
+      await gotoLocale(page, '/account', locale);
+      await page
+        .locator('article button', { hasText: /Cancel|إلغاء/ })
+        .first()
+        .click();
+      const dialog = page.getByRole('dialog');
+      await dialog.locator('button').last().click();
+      await expect(dialog.getByRole('alert')).toContainText(
+        /try again shortly|حاول مرة أخرى بعد قليل/,
+      );
+      await expect(dialog.getByRole('alert')).not.toContainText(/no longer|لم يعد/);
+    });
+
     test('cancel outside the window says so and offers no confirm', async ({ page }) => {
       let calls = 0;
       // A trip that starts in two hours (Dubai wall clock): inside the 24 h window, and still
@@ -221,6 +241,23 @@ for (const locale of locales) {
       expect(deleted).toBe(0);
       await page.getByRole('button', { name: /Yes, delete|نعم، احذفوا/ }).click();
       await expect.poll(() => deleted).toBe(1);
+    });
+
+    test('profile: the last owner is told why the account stays', async ({ page }) => {
+      await mockAccount(page);
+      await page.route('**/v1/me', (route) =>
+        route.request().method() === 'DELETE'
+          ? route.fulfill({ status: 409, json: { statusCode: 409, code: 'LAST_OWNER' } })
+          : route.fulfill({ json: profile() }),
+      );
+      await gotoLocale(page, '/account?tab=profile', locale);
+      await page
+        .getByRole('button', { name: /Delete my account data|احذفوا بيانات حسابي/ })
+        .click();
+      await page.getByRole('button', { name: /Yes, delete|نعم، احذفوا/ }).click();
+      await expect(page.getByRole('main').getByRole('alert')).toContainText(
+        /only owner|المالك الوحيد/,
+      );
     });
 
     test('logged out: /account asks to log in, /wishlist works without a sidebar', async ({

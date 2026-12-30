@@ -7,6 +7,7 @@ import {
   cancelOrderResponseSchema,
   orderNoteRequestSchema,
   orderNoteResponseSchema,
+  PICKUP_REFUSALS,
   pickupRequestSchema,
   pickupResponseSchema,
   resendVoucherRequestSchema,
@@ -15,9 +16,10 @@ import {
 
 test('a cancellation always names its reason and its refund', () => {
   // No default: a client that forgets the amount must not refund everything.
-  assertContract(cancelOrderRequestSchema, { reason: 'Guest asked', refundMinor: 0 });
+  const request = { reason: 'Guest asked', refundMinor: 0, expectedRefundableMinor: 100 };
+  assertContract(cancelOrderRequestSchema, request);
   for (const reason of ['', '   ', 'x'.repeat(501)]) {
-    assert.equal(cancelOrderRequestSchema.safeParse({ reason, refundMinor: 0 }).success, false);
+    assert.equal(cancelOrderRequestSchema.safeParse({ ...request, reason }).success, false);
   }
 });
 
@@ -26,7 +28,11 @@ test('the cancel answer says what happened and what was refunded', () => {
 });
 
 test('pickup, note and voucher messages are strict', () => {
-  const pickup = { pickup: 'Test Hotel', requests: 'Child seat' };
+  const pickup = {
+    pickup: 'Test Hotel',
+    requests: 'Child seat',
+    updatedAt: '2027-01-05T10:00:00.000Z',
+  };
   assertContract(pickupRequestSchema, pickup);
   assertContract(pickupResponseSchema, pickup);
   assertContract(orderNoteRequestSchema, { text: 'Called the guest' });
@@ -40,6 +46,20 @@ test('pickup, note and voucher messages are strict', () => {
   assert.equal(orderNoteRequestSchema.safeParse({ text: 'x'.repeat(501) }).success, false);
 });
 
+test('a pickup change says which version of the booking it was made on', () => {
+  const change = { pickup: 'Test Hotel', requests: '' };
+  assert.equal(pickupRequestSchema.safeParse(change).success, false);
+  assert.equal(pickupRequestSchema.safeParse({ ...change, updatedAt: 'yesterday' }).success, false);
+  assert.deepEqual(PICKUP_REFUSALS, ['version_conflict']);
+});
+
 test('the reasons a cancellation can be refused for are named', () => {
-  assert.deepEqual(CANCEL_REFUSALS, ['refund_too_high']);
+  assert.deepEqual(CANCEL_REFUSALS, [
+    'refund_too_high',
+    'cancel_in_progress',
+    'order_closed',
+    'provider_failed',
+    'refund_reconciled',
+    'refundable_changed',
+  ]);
 });

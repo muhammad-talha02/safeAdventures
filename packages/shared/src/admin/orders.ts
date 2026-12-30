@@ -13,7 +13,7 @@ export type OrderStatus = (typeof ORDER_STATUSES)[number];
 /** Where a booking came from. The website is the only channel today (PHASE2_PLAN, OQ15). */
 export const ORDER_SOURCES = ['web'] as const;
 export const PAYMENT_MODES = ['online', 'pay_on_arrival'] as const;
-export const PAYMENT_PROVIDERS = ['stripe', 'pay_on_arrival', 'dev'] as const;
+export const PAYMENT_PROVIDERS = ['stripe', 'pay_on_arrival', 'dev', 'free'] as const;
 export const PAYMENT_STATUSES = [
   'requires_action',
   'due',
@@ -58,8 +58,11 @@ export function paidMinorOf(payments: readonly Payment[]): number {
 export function refundableMinorOf(order: {
   payments: readonly Payment[];
   refundedMinor: number;
+  /** Asked of the provider and not yet confirmed: it may have gone, so it is not offered again. */
+  pendingRefundMinor?: number;
 }): number {
-  return Math.max(0, paidMinorOf(order.payments) - order.refundedMinor);
+  const committed = order.refundedMinor + (order.pendingRefundMinor ?? 0);
+  return Math.max(0, paidMinorOf(order.payments) - committed);
 }
 
 type Pax = { adult: number; child: number; infant: number };

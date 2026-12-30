@@ -9,18 +9,22 @@ import { ConfigService } from '@nestjs/config';
 import { JwtService } from '@nestjs/jwt';
 import { InjectModel } from '@nestjs/mongoose';
 import bcrypt from 'bcryptjs';
-import { createHash, randomBytes } from 'crypto';
+import { randomBytes } from 'crypto';
 import type { Response } from 'express';
-import { Model } from 'mongoose';
+import { ClientSession, Model } from 'mongoose';
 import { MailService } from '../notifications/mail.service';
 import { User } from '../schemas';
 import { RegisterDto, ResetDto, TravellerDto, UpdateMeDto } from './dto';
 import { AuthUser } from './auth.guard';
+import { isDuplicateKey } from '../admin/platform/api-exception.filter';
+import { DomainError } from '../admin/platform/domain-error';
+import { tokenHash } from '../common/token-hash';
+import type { StaffRole } from '@safeadventures/shared';
+import { AuditWriter } from '../admin/platform/audit.writer';
+import { StaffRepository } from '../admin/platform/staff.repository';
+import { TransactionRunner } from '../admin/platform/transaction-runner';
+import { customerKey } from '../commerce/customer-key';
 import { BookingService } from '../commerce/booking.service';
-
-function hash(value: string): string {
-  return createHash('sha256').update(value).digest('hex');
-}
 
 function assertPassword(password: string) {
   if (!/^(?=.*[A-Za-z])(?=.*\d).{8,}$/.test(password))
@@ -37,6 +41,9 @@ export class AuthService {
     private readonly config: ConfigService,
     private readonly mail: MailService,
     private readonly booking: BookingService,
+    private readonly accounts: StaffRepository,
+    private readonly transactions: TransactionRunner,
+    private readonly audit: AuditWriter,
   ) {}
 
   async register(dto: RegisterDto, res: Response, guestToken?: string) {
@@ -44,16 +51,28 @@ export class AuthService {
     const email = dto.email.toLowerCase();
     const existing = await this.users.findOne({ email }).lean();
     if (existing) throw new ConflictException('EMAIL_IN_USE');
-    const user = await this.users.create({
-      email,
-      name: dto.name,
-      passwordHash: await bcrypt.hash(dto.password, 10),
-      role: 'customer',
-      emailVerifiedAt: this.config.get<string>('NODE_ENV') === 'production' ? null : new Date(),
-    });
+    const user = await this.createCustomer(email, dto);
     await this.issue(user.id, user.role, user.email, res);
     await this.booking.mergeGuestCart(user.id, guestToken);
     return this.profile(user);
+  }
+
+  /** Another register of the same email can land between the check above and this insert. */
+  private async createCustomer(email: string, dto: RegisterDto) {
+    const passwordHash = await bcrypt.hash(dto.password, 10);
+    try {
+      return await this.users.create({
+        email,
+        name: dto.name,
+        passwordHash,
+        role: 'customer',
+        customerKey: customerKey(email, this.config.getOrThrow<string>('CUSTOMER_ID_SECRET')),
+        emailVerifiedAt: this.config.get<string>('NODE_ENV') === 'production' ? null : new Date(),
+      });
+    } catch (error) {
+      if (isDuplicateKey(error)) throw new ConflictException('EMAIL_IN_USE');
+      throw error;
+    }
   }
 
   async login(email: string, password: string, res: Response, guestToken?: string) {
@@ -61,7 +80,8 @@ export class AuthService {
     if (
       !user ||
       user.passwordHash === 'deleted' ||
-      !(await bcrypt.compare(password, user.passwordHash))
+      !(await bcrypt.compare(password, user.passwordHash)) ||
+      user.isActive === false
     ) {
       throw new UnauthorizedException('INVALID_LOGIN');
     }
@@ -81,7 +101,7 @@ export class AuthService {
       throw new UnauthorizedException();
     }
     const user = await this.users.findById(payload.sub);
-    if (!user || !user.refreshTokenHash || user.refreshTokenHash !== hash(token))
+    if (!user || user.isActive === false || user.refreshTokenHash !== tokenHash(token))
       throw new UnauthorizedException();
     await this.issue(user.id, user.role, user.email, res);
     return { ok: true };
@@ -97,7 +117,7 @@ export class AuthService {
     const user = await this.users.findOne({ email: email.toLowerCase() });
     if (user && user.passwordHash !== 'deleted') {
       const token = randomBytes(24).toString('hex');
-      user.resetTokenHash = hash(token);
+      user.resetTokenHash = tokenHash(token);
       user.resetTokenExpiresAt = new Date(Date.now() + 60 * 60 * 1000);
       await user.save();
       const link = `${this.config.get<string>('WEB_ORIGIN')}/en/reset?token=${token}`;
@@ -119,7 +139,7 @@ export class AuthService {
   async reset(dto: ResetDto) {
     assertPassword(dto.password);
     const user = await this.users.findOne({
-      resetTokenHash: hash(dto.token),
+      resetTokenHash: tokenHash(dto.token),
       resetTokenExpiresAt: { $gt: new Date() },
     });
     if (!user) throw new BadRequestException('RESET_INVALID');
@@ -133,7 +153,9 @@ export class AuthService {
 
   async me(userId: string) {
     const user = await this.users.findById(userId);
-    if (!user) throw new UnauthorizedException();
+    // A switched-off account is signed out at once. A 200 here would tell the web its session is
+    // fine while the admin refuses it, and it would go back and forth.
+    if (!user || user.isActive === false) throw new UnauthorizedException();
     return this.profile(user);
   }
 
@@ -179,23 +201,57 @@ export class AuthService {
     await this.users.updateOne({ _id: userId }, { $pull: { wishlist: slug } });
   }
 
+  /** Anonymises the account. A staff member also gives up the role, unless the last owner. */
   async deleteMe(userId: string, res: Response) {
-    await this.users.updateOne(
-      { _id: userId },
-      {
-        $set: {
-          email: `deleted-${userId}@deleted.safeadventures.test`,
-          name: 'Deleted guest',
-          phone: '',
-          passwordHash: 'deleted',
-          savedTravellers: [],
-          wishlist: [],
-          refreshTokenHash: null,
+    await this.accounts.ensureTeamLock();
+    await this.transactions.run(async (session) => {
+      const account = await this.users
+        .findById(userId)
+        .select('role staffRole')
+        .session(session)
+        .lean();
+      const isStaff = account?.role === 'admin';
+      if (isStaff) await this.leaveTeam(userId, account.staffRole ?? 'owner', session);
+      await this.users.updateOne(
+        { _id: userId },
+        {
+          $set: {
+            email: `deleted-${userId}@deleted.safeadventures.test`,
+            name: 'Deleted guest',
+            phone: '',
+            passwordHash: 'deleted',
+            savedTravellers: [],
+            wishlist: [],
+            refreshTokenHash: null,
+            // A reset link already mailed must not bring the account back.
+            resetTokenHash: null,
+            resetTokenExpiresAt: null,
+            ...(isStaff && { role: 'customer', isActive: false }),
+          },
+          ...(isStaff && { $unset: { staffRole: 1 } }),
         },
-      },
-    );
+        { session },
+      );
+    });
     this.clear(res);
     return { ok: true };
+  }
+
+  private async leaveTeam(userId: string, staffRole: StaffRole, session: ClientSession) {
+    await this.accounts.lockTeam(session);
+    if (await this.accounts.isOnlyActiveOwner(userId, session)) {
+      throw new DomainError(409, 'LAST_OWNER');
+    }
+    await this.audit.record(
+      {
+        actorId: userId,
+        action: 'team.delete',
+        entity: 'user',
+        entityId: userId,
+        details: { staffRole },
+      },
+      session,
+    );
   }
 
   private async issue(sub: string, role: string, email: string, res: Response) {
@@ -213,7 +269,7 @@ export class AuthService {
         expiresIn: '30d',
       },
     );
-    await this.users.updateOne({ _id: sub }, { $set: { refreshTokenHash: hash(refresh) } });
+    await this.users.updateOne({ _id: sub }, { $set: { refreshTokenHash: tokenHash(refresh) } });
     const secure = this.config.get<string>('NODE_ENV') === 'production';
     const base = { httpOnly: true, sameSite: 'lax' as const, secure, path: '/' };
     res.cookie('sa_access', access, { ...base, maxAge: 15 * 60 * 1000 });

@@ -9,7 +9,8 @@ import { PriceInput, priceNote } from './price-input';
 
 /** Tight, so seven columns fit the card beside the tour list. */
 const CELL = 'px-2 py-3 align-top';
-const BOX = 'h-11 w-[5.5rem] px-2.5 text-sm';
+// Room for five figures and decimals (99999.00) with some to spare for wider fonts.
+const BOX = 'h-11 w-[5.5rem] px-2 text-sm tabular-nums';
 const IN_ROW = new Set(['prices', 'capacity', 'isActive']);
 
 /** One price column: the box, or why there is none. */

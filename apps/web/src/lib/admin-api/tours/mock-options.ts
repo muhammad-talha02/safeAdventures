@@ -9,13 +9,15 @@ import {
   type Addon,
   type Product,
   type Variant,
+  type VersionRefusal,
 } from '@safeadventures/shared';
-import { failed, succeeded, type ClientResult } from '../client-result.ts';
+import { failed, refused, succeeded, type ClientResult } from '../client-result.ts';
 import type { MockOptions } from '../mock-server.ts';
 import type { TourOptionsClient, ToursClient } from './client.ts';
 import { fromPriceOf } from './fixtures.ts';
 import { priceRules } from './mock-rules.ts';
 import { createTourStore, freeName, type TourStore } from './mock-store.ts';
+import { nextVersion } from './next-version.ts';
 import { tourRecords } from './mock.ts';
 
 /** Unique among the tour's other packages or extras, as the database requires. */
@@ -37,8 +39,8 @@ function packagesAndExtras({ server, nextId, copyOf }: TourStore): OptionsClient
   /** Keeps what `work` makes of the tour, with its "from" price worked out again. */
   function onTour<Data>(
     productId: string,
-    work: (tour: Product) => { row: Product; data: Data } | ClientResult<never>,
-  ): ClientResult<Data> {
+    work: (tour: Product) => { row: Product; data: Data } | ClientResult<never, VersionRefusal>,
+  ): ClientResult<Data, VersionRefusal> {
     const tour = server.visible().find((entry) => entry.id === productId);
     if (!tour) return failed('notFound');
     const result = work(tour);
@@ -56,7 +58,8 @@ function packagesAndExtras({ server, nextId, copyOf }: TourStore): OptionsClient
         return onTour(productId, (tour) => {
           const slug = webNameOf(name.en, tour.variants);
           const prices = mergePrices(request.data.prices, undefined, request.data);
-          const variant: Variant = { ...request.data, prices, id: nextId(), slug, isActive: true };
+          const made = { id: nextId(), slug, isActive: true, updatedAt: nextVersion() };
+          const variant: Variant = { ...request.data, prices, ...made };
           const variants = [...tour.variants, { ...variant, priceRules: [] }];
           return { row: { ...tour, variants }, data: variant };
         });
@@ -69,13 +72,17 @@ function packagesAndExtras({ server, nextId, copyOf }: TourStore): OptionsClient
           const current = tour.variants.find((entry) => entry.id === variantId);
           if (!current) return failed('notFound');
           const { priceRules: rules, ...fields } = current;
-          const saved = { ...fields, ...request.data };
+          if (request.data.updatedAt !== fields.updatedAt) return refused('version_conflict');
+          const updatedAt = nextVersion(fields.updatedAt);
+          const saved = { ...fields, ...request.data, updatedAt };
           if (saved.maxPax < saved.minPax) return failed('refused');
           saved.prices = mergePrices(fields.prices, request.data.prices, saved);
           // Judged as merged, and only while on sale: taking it off sale is always possible.
           if (saved.isActive && !hasEveryPrice(saved)) return failed('refused');
           const next = { ...saved, priceRules: rules };
           const variants = tour.variants.map((entry) => (entry.id === variantId ? next : entry));
+          const isLastPriced = fromPriceOf(tour.variants) > 0 && fromPriceOf(variants) === 0;
+          if (isLastPriced && tour.status === 'published') return refused('no_priced_package');
           return { row: { ...tour, variants }, data: saved };
         });
       }),

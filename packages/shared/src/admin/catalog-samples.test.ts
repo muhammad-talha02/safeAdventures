@@ -3,6 +3,7 @@ const ID = '64b000000000000000000001';
 const text = { en: 'Sample', ar: 'عينة' };
 
 export const sampleRule = {
+  updatedAt: '2027-01-01T10:00:00.000Z',
   id: ID,
   variantId: ID,
   paxType: 'adult',
@@ -16,6 +17,7 @@ export const sampleRule = {
 };
 
 export const sampleVariant = {
+  updatedAt: '2027-01-01T10:00:00.000Z',
   id: ID,
   slug: 'standard',
   name: text,
@@ -65,6 +67,7 @@ export const sampleCreate = {
 export const sampleProduct = {
   ...sampleCreate,
   id: ID,
+  updatedAt: '2027-01-01T10:00:00.000Z',
   status: 'hidden',
   order: 1,
   featured: false,
@@ -83,3 +86,11 @@ export const sampleProduct = {
   variants: [{ ...sampleVariant, priceRules: [sampleRule] }],
   addons: [sampleAddon],
 };
+
+/** An update contract fed a version, so each case is judged on the change it is about. */
+export function versioned<Output>(schema: {
+  safeParse(value: unknown): { success: boolean; data?: Output };
+}) {
+  const at = '2027-01-01T10:00:00.000Z';
+  return { safeParse: (change: object) => schema.safeParse({ updatedAt: at, ...change }) };
+}

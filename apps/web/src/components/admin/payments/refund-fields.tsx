@@ -8,6 +8,9 @@ export function RefundFields({ row, state }: { row: PaymentRow; state: RefundSta
   const { boxes, errors, change } = state;
   return (
     <div className="space-y-4">
+      {row.pendingRefundMinor > 0 ? (
+        <p className="text-sm font-semibold">{words.awaited(money(row.pendingRefundMinor))}</p>
+      ) : null}
       <Field
         id="refund-amount"
         label={words.amount}

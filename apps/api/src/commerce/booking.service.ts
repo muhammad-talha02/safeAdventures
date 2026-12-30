@@ -1,7 +1,6 @@
 import {
   BadRequestException,
   ConflictException,
-  ForbiddenException,
   Injectable,
   Logger,
   NotFoundException,
@@ -9,30 +8,33 @@ import {
   OnModuleInit,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { InjectConnection, InjectModel } from '@nestjs/mongoose';
+import { InjectModel } from '@nestjs/mongoose';
 import {
-  discountFor,
-  evaluateCancellation,
   extractVatMinor,
-  formatMoney,
   HOLD_MINUTES,
   inventoryUnits,
   quotePrice,
   remainingSeats,
   slotStart,
   type Availability,
+  type BusinessSettings,
   type CancellationPolicy,
   type PriceRule,
   type QuoteResult,
+  gulfDate,
 } from '@safeadventures/shared';
 import { Queue, Worker } from 'bullmq';
 import { randomUUID } from 'crypto';
 import IORedis from 'ioredis';
-import { Connection, Model, Types } from 'mongoose';
+import { Model, Types } from 'mongoose';
 import { MailService } from '../notifications/mail.service';
+import { DomainError } from '../admin/platform/domain-error';
+import { TransactionRunner } from '../admin/platform/transaction-runner';
+import { ClosureRepository } from './closures/closure.repository';
+import { FREE_SEATS } from './free-seats';
+import { CheckoutPromo } from './promos/checkout-promo';
 import { InventoryHorizonService } from './inventory-horizon.service';
 import { LatePaymentService } from './late-payment.service';
-import { refundUpTo } from './stripe-refunds';
 import {
   APPLICABLE_PAYMENT_STATUSES,
   OPEN_STATUSES,
@@ -46,12 +48,18 @@ import {
   Order,
   Payment,
   Product,
-  Promo,
+  SiteSetting,
   Variant,
   Voucher,
 } from '../schemas';
 import { CheckoutDto, SelectionDto } from './dto';
+import { orderFactsOf } from './order-facts';
+import { bookingMail } from './booking-mail';
+import { CancelService, type Canceller } from './cancel.service';
+import { presentOrder } from './order-presenter';
+import { priceLinesOf, type PriceLine } from './price-lines';
 import { bookingReference, voucherCode } from './reference';
+import { isOnSale, ON_SALE } from '../catalog/on-sale';
 import Stripe from 'stripe';
 
 interface CartItem {
@@ -72,6 +80,7 @@ interface StoredItem extends CartItem {
   imageKey: string;
   seatQty: number;
   lineTotalMinor: number;
+  priceLines: PriceLine[];
   confirmationType: string;
   cancellation: CancellationPolicy & { summary: { en: string; ar: string } };
   start: string;
@@ -83,6 +92,7 @@ interface PricedItem {
   availability: Availability;
   product: (Product & { _id: unknown }) | null;
   variant: (Variant & { _id: unknown }) | null;
+  addons: (Addon & { _id: unknown })[];
   start: Date | null;
 }
 
@@ -96,22 +106,25 @@ export class BookingService implements OnModuleInit, OnModuleDestroy {
   private sweeping = false;
 
   constructor(
-    @InjectConnection() private readonly connection: Connection,
+    private readonly transactions: TransactionRunner,
     private readonly config: ConfigService,
     private readonly mail: MailService,
     private readonly state: OrderStateRepository,
     private readonly latePayments: LatePaymentService,
+    private readonly cancellation: CancelService,
     private readonly horizon: InventoryHorizonService,
+    private readonly closures: ClosureRepository,
     @InjectModel(Cart.name) private readonly carts: Model<Cart>,
     @InjectModel(Product.name) private readonly products: Model<Product>,
     @InjectModel(Variant.name) private readonly variants: Model<Variant>,
     @InjectModel(Addon.name) private readonly addons: Model<Addon>,
+    @InjectModel(SiteSetting.name) private readonly settings: Model<SiteSetting>,
     @InjectModel(Inventory.name) private readonly inventory: Model<Inventory>,
     @InjectModel(Hold.name) private readonly holds: Model<Hold>,
     @InjectModel(Order.name) private readonly orders: Model<Order>,
     @InjectModel(Payment.name) private readonly payments: Model<Payment>,
     @InjectModel(Voucher.name) private readonly vouchers: Model<Voucher>,
-    @InjectModel(Promo.name) private readonly promos: Model<Promo>,
+    private readonly checkoutPromo: CheckoutPromo,
   ) {}
 
   async onModuleInit() {
@@ -144,7 +157,7 @@ export class BookingService implements OnModuleInit, OnModuleDestroy {
   }
 
   async quote(selection: SelectionDto) {
-    const priced = await this.priceSelection(selection, null);
+    const priced = await this.priceSelection(selection);
     return { quote: priced.quote, availability: priced.availability };
   }
 
@@ -156,7 +169,7 @@ export class BookingService implements OnModuleInit, OnModuleDestroy {
   }
 
   async addItem(userId: string | undefined, guestToken: string, selection: SelectionDto) {
-    const priced = await this.priceSelection(selection, null);
+    const priced = await this.priceSelection(selection);
     if (!priced.quote.ok || !priced.availability.bookable) {
       throw new ConflictException({
         message: 'UNAVAILABLE',
@@ -180,7 +193,7 @@ export class BookingService implements OnModuleInit, OnModuleDestroy {
     selection: SelectionDto,
   ) {
     const cart = await this.requireCart(userId, guestToken);
-    const priced = await this.priceSelection(selection, null);
+    const priced = await this.priceSelection(selection);
     if (!priced.quote.ok || !priced.availability.bookable) {
       throw new ConflictException({
         message: 'UNAVAILABLE',
@@ -205,16 +218,16 @@ export class BookingService implements OnModuleInit, OnModuleDestroy {
   }
 
   async setPromo(userId: string | undefined, guestToken: string, code: string) {
-    const promo = await this.promos.findOne({ code: code.toUpperCase() }).lean();
-    if (!promo) throw new BadRequestException('PROMO_INVALID');
-    const today = new Date(Date.now() + 4 * 60 * 60 * 1000).toISOString().slice(0, 10);
-    if ((promo.validFrom && today < promo.validFrom) || (promo.validTo && today > promo.validTo)) {
+    const cart = await this.requireCart(userId, guestToken);
+    const wanted = code.toUpperCase();
+    if (!(await this.checkoutPromo.isUsable(wanted, String(cart._id)))) {
       throw new BadRequestException('PROMO_INVALID');
     }
-    const cart = await this.requireCart(userId, guestToken);
-    cart.promoCode = promo.code;
+    cart.promoCode = wanted;
+    const presented = await this.presentCart(cart);
+    if (presented.isPromoBelowMinimum) throw new BadRequestException('PROMO_BELOW_MINIMUM');
     await cart.save();
-    return this.presentCart(cart);
+    return presented;
   }
 
   async clearPromo(userId: string | undefined, guestToken: string) {
@@ -241,13 +254,18 @@ export class BookingService implements OnModuleInit, OnModuleDestroy {
     await guest.deleteOne();
   }
 
+  /** The owner can stop new bookings; carts and quotes still work. */
+  private async assertBookingsOpen(): Promise<void> {
+    const site = await this.settings.findOne({ key: 'site' }).select('business').lean();
+    const business = site?.business as BusinessSettings | undefined;
+    if (business?.bookingPause.isPaused) throw new DomainError(409, 'BOOKINGS_PAUSED');
+  }
+
   async checkout(userId: string | undefined, guestToken: string | undefined, dto: CheckoutDto) {
+    await this.assertBookingsOpen();
     const cart = await this.requireCart(userId, guestToken);
     if (cart.items.length === 0) throw new BadRequestException('CART_EMPTY');
-    const promo = cart.promoCode
-      ? await this.promos.findOne({ code: cart.promoCode }).lean()
-      : null;
-    const priced = await Promise.all(cart.items.map((item) => this.priceSelection(item, null)));
+    const priced = await Promise.all(cart.items.map((item) => this.priceSelection(item)));
     if (
       priced.some(
         (row) =>
@@ -260,19 +278,17 @@ export class BookingService implements OnModuleInit, OnModuleDestroy {
       });
     }
     const subtotalMinor = priced.reduce((sum, row) => sum + row.quote.subtotalMinor, 0);
-    const discountMinor = discountFor(
-      subtotalMinor,
-      promo
-        ? {
-            type: promo.type as 'percent' | 'fixed',
-            value: promo.value,
-            minSpendMinor: promo.minSpendMinor,
-          }
-        : null,
-    );
-    const totalMinor = subtotalMinor - discountMinor;
-    const taxMinor = extractVatMinor(totalMinor);
-    const provider = this.providerName();
+    // Set in the transaction, where the promo use is reserved.
+    let discountMinor = 0;
+    let taxMinor = 0;
+    let totalMinor = subtotalMinor;
+    const promoLines = priced.map((row) => ({
+      productSlug: row.product!.slug,
+      subtotalMinor: row.quote.subtotalMinor,
+      guests: row.item.pax.adult + row.item.pax.child,
+    }));
+    const configured = this.providerName();
+    let provider: typeof configured | 'free' = configured;
     const orderId = new Types.ObjectId();
     const paymentId = new Types.ObjectId();
     const reference = bookingReference();
@@ -292,102 +308,113 @@ export class BookingService implements OnModuleInit, OnModuleDestroy {
       imageKey: row.product!.imageKey,
       seatQty: inventoryUnits(row.variant!.kind as 'shared' | 'private' | 'vip', row.item.pax),
       lineTotalMinor: row.quote.subtotalMinor,
+      priceLines: priceLinesOf(row.quote.lines, row.addons),
       confirmationType: row.product!.confirmationType,
       cancellation: row.product!.cancellation as StoredItem['cancellation'],
       start: row.start!.toISOString(),
     }));
 
     const paidAlready = await this.expireOlderSessions(String(cart._id));
-    const session = await this.connection.startSession();
-    try {
-      await session.withTransaction(async () => {
-        await this.state.supersede(String(cart._id), paidAlready, session);
-        for (const row of stored) {
-          const active = await this.state.activeQty(row.variantId, row.date, row.slot, session);
-          await this.inventory.updateOne(
-            { variantId: row.variantId, date: row.date, slot: row.slot },
-            { $set: { held: active } },
-            { session },
-          );
-          const updated = await this.inventory.findOneAndUpdate(
+    await this.transactions.run(async (session) => {
+      await this.state.supersede(String(cart._id), paidAlready, session);
+      for (const row of stored) {
+        const active = await this.state.activeQty(row.variantId, row.date, row.slot, session);
+        await this.inventory.updateOne(
+          { variantId: row.variantId, date: row.date, slot: row.slot },
+          { $set: { held: active } },
+          { session },
+        );
+        const updated = await this.inventory.findOneAndUpdate(
+          {
+            variantId: row.variantId,
+            date: row.date,
+            slot: row.slot,
+            blocked: false,
+            $expr: { $gte: [FREE_SEATS, row.seatQty] },
+          },
+          { $inc: { held: row.seatQty } },
+          { session, new: true },
+        );
+        // Read after the row was written: a close made meanwhile conflicts with that write.
+        const closed = await this.closures.closureOn(row.productId, row.date, session);
+        if (!updated || closed) throw new ConflictException('SOLD_OUT');
+        await this.holds.create(
+          [
             {
+              orderId: String(orderId),
+              cartId: String(cart._id),
               variantId: row.variantId,
               date: row.date,
               slot: row.slot,
-              blocked: false,
-              $expr: {
-                $gte: [{ $subtract: ['$capacity', { $add: ['$booked', '$held'] }] }, row.seatQty],
-              },
+              qty: row.seatQty,
+              expiresAt,
             },
-            { $inc: { held: row.seatQty } },
-            { session, new: true },
-          );
-          if (!updated) throw new ConflictException('SOLD_OUT');
-          await this.holds.create(
-            [
-              {
-                orderId: String(orderId),
-                cartId: String(cart._id),
-                variantId: row.variantId,
-                date: row.date,
-                slot: row.slot,
-                qty: row.seatQty,
-                expiresAt,
-              },
+          ],
+          { session },
+        );
+      }
+      const facts = orderFactsOf(
+        stored,
+        dto.contact.email,
+        this.config.getOrThrow<string>('CUSTOMER_ID_SECRET'),
+      );
+      const promo = await this.checkoutPromo.reserve(
+        { code: cart.promoCode, lines: promoLines, customerKey: facts.customerKey },
+        session,
+      );
+      discountMinor = promo.discountMinor;
+      totalMinor = subtotalMinor - discountMinor;
+      taxMinor = extractVatMinor(totalMinor);
+      // Nothing to collect: no card page, and nothing due on the day.
+      provider = totalMinor === 0 ? 'free' : configured;
+      await this.orders.create(
+        [
+          {
+            _id: orderId,
+            reference,
+            userId,
+            email: dto.contact.email.toLowerCase(),
+            cartId: String(cart._id),
+            items: stored,
+            ...facts,
+            contact: { ...dto.contact, email: dto.contact.email.toLowerCase() },
+            travellers: [
+              { ...dto.lead, lead: true },
+              ...dto.otherTravellers.map((traveller) => ({ ...traveller, lead: false })),
             ],
-            { session },
-          );
-        }
-        await this.orders.create(
-          [
-            {
-              _id: orderId,
-              reference,
-              userId,
-              email: dto.contact.email.toLowerCase(),
-              cartId: String(cart._id),
-              items: stored,
-              contact: { ...dto.contact, email: dto.contact.email.toLowerCase() },
-              travellers: [
-                { ...dto.lead, lead: true },
-                ...dto.otherTravellers.map((traveller) => ({ ...traveller, lead: false })),
-              ],
-              pickup: dto.pickup ?? '',
-              requests: dto.requests ?? '',
-              totals: { subtotalMinor, discountMinor, taxMinor, totalMinor },
-              currency: 'AED',
-              status: 'pending_payment',
-              paymentMode: provider === 'pay_on_arrival' ? 'pay_on_arrival' : 'online',
-              paymentIds: [String(paymentId)],
-              promoCode: promo?.code,
-              source: 'web',
-              notes: [],
-            },
-          ],
-          { session },
-        );
-        await this.payments.create(
-          [
-            {
-              _id: paymentId,
-              orderId: String(orderId),
-              provider,
-              providerRef:
-                provider === 'stripe'
-                  ? `pending_${paymentId.toString()}`
-                  : `${provider}_${paymentId.toString()}`,
-              amountMinor: totalMinor,
-              currency: 'AED',
-              status: 'requires_action',
-              rawEventIds: [],
-            },
-          ],
-          { session },
-        );
-      });
-    } finally {
-      await session.endSession();
-    }
+            pickup: dto.pickup?.trim() ?? '',
+            requests: dto.requests ?? '',
+            totals: { subtotalMinor, discountMinor, taxMinor, totalMinor },
+            currency: 'AED',
+            status: 'pending_payment',
+            paymentMode: provider === 'pay_on_arrival' ? 'pay_on_arrival' : 'online',
+            paymentIds: [String(paymentId)],
+            ...(promo.code && { promoCode: promo.code, promoUse: 'held' }),
+            source: 'web',
+            notes: [],
+          },
+        ],
+        { session },
+      );
+      await this.payments.create(
+        [
+          {
+            _id: paymentId,
+            orderId: String(orderId),
+            provider,
+            providerRef:
+              provider === 'stripe'
+                ? `pending_${paymentId.toString()}`
+                : `${provider}_${paymentId.toString()}`,
+            amountMinor: totalMinor,
+            currency: 'AED',
+            status: 'requires_action',
+            rawEventIds: [],
+          },
+        ],
+        { session },
+      );
+    });
 
     let checkoutUrl: string | null = null;
     if (provider === 'stripe') {
@@ -433,16 +460,22 @@ export class BookingService implements OnModuleInit, OnModuleDestroy {
       expiresAt: expiresAt.toISOString(),
       totals: { subtotalMinor, discountMinor, taxMinor, totalMinor, currency: 'AED' as const },
       payment: { id: String(paymentId), provider, checkoutUrl },
-      status:
-        provider === 'pay_on_arrival'
-          ? await this.confirmPayOnArrival(String(paymentId))
-          : 'pending_payment',
+      status: await this.statusAfterCheckout(provider, String(paymentId)),
     };
   }
 
-  /** Reserve now, pay on the day: the booking is confirmed and the payment is marked due. */
-  private async confirmPayOnArrival(paymentId: string) {
-    await this.finalize(paymentId, `pay_on_arrival_${paymentId}`, `poa-${paymentId}`, 'due');
+  /**
+   * A booking with no card to take is confirmed at once: pay on the day leaves the payment due,
+   * a free one is already settled.
+   */
+  private async statusAfterCheckout(provider: string, paymentId: string) {
+    if (provider !== 'pay_on_arrival' && provider !== 'free') return 'pending_payment';
+    await this.finalize(
+      paymentId,
+      `${provider}_${paymentId}`,
+      `${provider}-${paymentId}`,
+      provider === 'free' ? 'paid' : 'due',
+    );
     const payment = await this.payments.findById(paymentId).lean();
     const order = payment ? await this.orders.findById(payment.orderId).lean() : null;
     return order?.status ?? 'pending_payment';
@@ -467,8 +500,7 @@ export class BookingService implements OnModuleInit, OnModuleDestroy {
     const key = this.config.get<string>('STRIPE_SECRET_KEY') ?? '';
     const secret = this.config.get<string>('STRIPE_WEBHOOK_SECRET') ?? '';
     if (!key || !secret || !raw || !signature) throw new BadRequestException('SIGNATURE');
-    const stripe = new Stripe(key);
-    const event = stripe.webhooks.constructEvent(raw, signature, secret);
+    const event = this.verifiedEvent(new Stripe(key), raw, signature, secret);
     if (event.type === 'checkout.session.completed') {
       const session = event.data.object as Stripe.Checkout.Session;
       const payment = await this.payments.findOne({ providerRef: session.id }).lean();
@@ -488,11 +520,20 @@ export class BookingService implements OnModuleInit, OnModuleDestroy {
     return { received: true };
   }
 
+  /** Stripe's check throws for a forged or altered event, which is a refusal and not a failure. */
+  private verifiedEvent(stripe: Stripe, raw: Buffer, signature: string, secret: string) {
+    try {
+      return stripe.webhooks.constructEvent(raw, signature, secret);
+    } catch {
+      throw new BadRequestException('SIGNATURE');
+    }
+  }
+
   async lookup(email: string, reference: string) {
     const order = await this.orders.findOne({ email: email.toLowerCase(), reference }).lean();
     if (!order) throw new NotFoundException('Booking not found');
     const vouchers = await this.vouchers.find({ orderId: String(order._id) }).lean();
-    return this.presentOrder(
+    return presentOrder(
       order,
       vouchers.map((voucher) => ({ code: voucher.code, qrData: voucher.qrData })),
     );
@@ -500,79 +541,11 @@ export class BookingService implements OnModuleInit, OnModuleDestroy {
 
   async myOrders(userId: string) {
     const orders = await this.orders.find({ userId }).sort({ createdAt: -1 }).lean();
-    return Promise.all(orders.map(async (order) => this.presentOrder(order, [])));
+    return Promise.all(orders.map(async (order) => presentOrder(order, [])));
   }
 
-  async cancel(orderId: string, actor: { userId?: string; email?: string; admin?: boolean }) {
-    let order = await this.orders.findById(orderId);
-    if (!order) throw new NotFoundException();
-    const owns =
-      actor.admin ||
-      (actor.userId && order.userId === actor.userId) ||
-      (actor.email && order.email === actor.email.toLowerCase());
-    if (!owns) throw new ForbiddenException();
-    if (OPEN_STATUSES.includes(order.status)) {
-      if (await this.failOrder(orderId, 'cancelled')) {
-        const closed = await this.orders.findById(orderId).lean();
-        return this.presentOrder(closed!, []);
-      }
-      // A payment got there first: carry on with the order as it is now.
-      order = await this.orders.findById(orderId);
-      if (!order) throw new NotFoundException();
-    }
-    if (order.status === 'cancelled' || order.status === 'refunded')
-      return this.presentOrder(order.toObject(), []);
-    const items = order.items as unknown as StoredItem[];
-    if (!actor.admin) {
-      for (const item of items) {
-        const decision = evaluateCancellation(
-          item.cancellation,
-          new Date(item.start),
-          new Date(),
-          item.lineTotalMinor,
-        );
-        if (!decision.allowed) throw new ConflictException(decision.reason);
-      }
-    }
-    // Pay-on-the-day bookings have taken no money, so there is nothing to refund.
-    const unpaid = order.paymentMode === 'pay_on_arrival';
-    const refundMinor = unpaid
-      ? 0
-      : actor.admin
-        ? order.totals.totalMinor
-        : Math.min(
-            order.totals.totalMinor,
-            items.reduce(
-              (sum, item) =>
-                sum +
-                evaluateCancellation(
-                  item.cancellation,
-                  new Date(item.start),
-                  new Date(),
-                  item.lineTotalMinor,
-                ).refundMinor,
-              0,
-            ),
-          );
-    if (!(await this.state.claimCancel(orderId))) {
-      const fresh = await this.orders.findById(orderId).lean();
-      if (fresh && (fresh.status === 'cancelled' || fresh.status === 'refunded'))
-        return this.presentOrder(fresh, []);
-      throw new ConflictException('CANCEL_IN_PROGRESS');
-    }
-    const status = refundMinor > 0 ? 'refunded' : 'cancelled';
-    try {
-      if (!unpaid) await this.refundPayment(orderId, refundMinor);
-      await this.state.closeCancelled(orderId, status, items, {
-        at: new Date().toISOString(),
-        text: `Refund ${refundMinor}`,
-        author: actor.userId ?? 'guest',
-      });
-    } catch (error) {
-      await this.state.releaseCancel(orderId);
-      throw error;
-    }
-    return { status, refundMinor };
+  cancel(orderId: string, actor: Canceller) {
+    return this.cancellation.cancel(orderId, actor);
   }
 
   async voucherPdf(code: string, email: string, reference: string) {
@@ -634,76 +607,75 @@ export class BookingService implements OnModuleInit, OnModuleDestroy {
     if (!order) return;
     const orderId = String(order._id);
     const items = order.items as unknown as StoredItem[];
-    const session = await this.connection.startSession();
     let created = false;
     let isUnbookable = false;
-    try {
-      await session.withTransaction(async () => {
-        created = false;
-        isUnbookable = false;
-        const updated = await this.payments.findOneAndUpdate(
-          {
-            _id: paymentId,
-            status: { $in: APPLICABLE_PAYMENT_STATUSES },
-            rawEventIds: { $ne: eventId },
-            // Writes the same document as `claimLateRefund`, so only one of the two can win.
-            refundStartedAt: null,
+    await this.transactions.run(async (session) => {
+      created = false;
+      isUnbookable = false;
+      const updated = await this.payments.findOneAndUpdate(
+        {
+          _id: paymentId,
+          status: { $in: APPLICABLE_PAYMENT_STATUSES },
+          rawEventIds: { $ne: eventId },
+          // Writes the same document as `claimLateRefund`, so only one of the two can win.
+          refundStartedAt: null,
+        },
+        {
+          $set: {
+            status: paymentStatus,
+            providerRef,
+            // Cash due on the day has not arrived.
+            ...(paymentStatus === 'paid' && { paidAt: new Date() }),
           },
-          { $set: { status: paymentStatus, providerRef }, $addToSet: { rawEventIds: eventId } },
-          { session, new: true },
+          $addToSet: { rawEventIds: eventId },
+        },
+        { session, new: true },
+      );
+      if (!updated) return;
+      const current = await this.orders.findById(orderId).session(session);
+      if (!current) return;
+      const isOpen = OPEN_STATUSES.includes(current.status);
+      // Cancelled and replaced bookings stay closed; an expired one comes back only with seats.
+      isUnbookable =
+        current.status === 'cancelled' ||
+        Boolean(current.supersededAt) ||
+        (isOpen && !(await this.state.takeSeats(orderId, items, session)));
+      if (isUnbookable || !isOpen) {
+        await session.abortTransaction();
+        return;
+      }
+      const { promoCode, promoUse } = current;
+      await this.checkoutPromo.confirm({ id: orderId, promoCode, promoUse }, session);
+      order.status = items.every((item) => item.confirmationType === 'instant')
+        ? 'confirmed'
+        : 'paid';
+      await this.orders.updateOne(
+        { _id: orderId },
+        { $set: { status: order.status } },
+        { session },
+      );
+      const already = await this.vouchers.countDocuments({ orderId }).session(session);
+      if (already === 0) {
+        await this.vouchers.create(
+          items.map((item) => {
+            const code = voucherCode();
+            return {
+              orderId,
+              orderItemId: item.id,
+              code,
+              qrData: `SAV|${order.reference}|${code}`,
+              pdfPath: '',
+            };
+          }),
+          { session, ordered: true },
         );
-        if (!updated) return;
-        const current = await this.orders.findById(orderId).session(session);
-        if (!current) return;
-        const isOpen = OPEN_STATUSES.includes(current.status);
-        // Cancelled and replaced bookings stay closed; an expired one comes back only with seats.
-        isUnbookable =
-          current.status === 'cancelled' ||
-          Boolean(current.supersededAt) ||
-          (isOpen && !(await this.state.takeSeats(orderId, items, session)));
-        if (isUnbookable || !isOpen) {
-          await session.abortTransaction();
-          return;
-        }
-        order.status = items.every((item) => item.confirmationType === 'instant')
-          ? 'confirmed'
-          : 'paid';
-        await this.orders.updateOne(
-          { _id: orderId },
-          { $set: { status: order.status } },
-          { session },
-        );
-        if (order.promoCode) {
-          await this.promos.updateOne(
-            { code: order.promoCode, $expr: { $lt: ['$usedCount', '$usageLimit'] } },
-            { $inc: { usedCount: 1 } },
-            { session },
-          );
-        }
-        const already = await this.vouchers.countDocuments({ orderId }).session(session);
-        if (already === 0) {
-          await this.vouchers.create(
-            items.map((item) => {
-              const code = voucherCode();
-              return {
-                orderId,
-                orderItemId: item.id,
-                code,
-                qrData: `SAV|${order.reference}|${code}`,
-                pdfPath: '',
-              };
-            }),
-            { session, ordered: true },
-          );
-        }
-        created = true;
-      });
-    } finally {
-      await session.endSession();
-    }
+      }
+      created = true;
+    });
     // Cash is only promised, so there is nothing to give back.
     // Outside the transaction: the intent is durable before any money moves.
-    if (isUnbookable && paymentStatus === 'paid' && (await this.claimLateRefund(paymentId))) {
+    const hasMoney = paymentStatus === 'paid' && existing.amountMinor > 0;
+    if (isUnbookable && hasMoney && (await this.claimLateRefund(paymentId))) {
       await this.latePayments.refund(paymentId, providerRef, eventId);
     }
     if (!created) return;
@@ -712,24 +684,9 @@ export class BookingService implements OnModuleInit, OnModuleDestroy {
       { $pull: { items: { id: { $in: items.map((item) => item.id) } } } },
     );
     const vouchers = await this.vouchers.find({ orderId: String(order._id) }).lean();
-    await this.mail.sendBooking({
-      to: order.email,
-      name: order.contact.name,
-      reference: order.reference,
-      total:
-        paymentStatus === 'due'
-          ? `Total to pay on the day ${formatMoney(order.totals.totalMinor, 'AED', 'en')} (cash or card)`
-          : `Total paid ${formatMoney(order.totals.totalMinor, 'AED', 'en')}`,
-      lines: [
-        ...items.map((item) => `${item.title.en} · ${item.date} ${item.slot}`),
-        ...vouchers.map((voucher) => `Voucher ${voucher.code}`),
-      ],
-      heading:
-        order.status === 'confirmed'
-          ? 'You are booked.'
-          : 'Payment received. Awaiting confirmation.',
-      preview: `safeAdventures ${order.reference}`,
-    });
+    await this.mail.sendBooking(
+      bookingMail({ ...order.toObject(), status: order.status, items }, vouchers, paymentStatus),
+    );
   }
 
   /** False when another delivery confirmed the booking with this payment first. */
@@ -737,7 +694,8 @@ export class BookingService implements OnModuleInit, OnModuleDestroy {
     const open = { _id: paymentId, status: { $in: APPLICABLE_PAYMENT_STATUSES } };
     const claimed = await this.payments.updateOne(
       { ...open, refundStartedAt: null },
-      { $set: { refundStartedAt: new Date() } },
+      // A late payment is never marked paid, but this is when its money arrived.
+      { $set: { refundStartedAt: new Date(), paidAt: new Date() } },
     );
     if (claimed.modifiedCount === 1) return true;
     // Claimed by an earlier delivery: this one retries its refund.
@@ -782,17 +740,6 @@ export class BookingService implements OnModuleInit, OnModuleDestroy {
     return this.state.closeUnpaid(orderId, status);
   }
 
-  private async refundPayment(orderId: string, amountMinor: number) {
-    const payment = await this.payments.findOne({ orderId, status: 'paid' });
-    if (!payment || amountMinor <= 0) return;
-    if (payment.provider === 'stripe' && payment.providerRef.startsWith('pi_')) {
-      const key = this.config.get<string>('STRIPE_SECRET_KEY') ?? '';
-      await refundUpTo(key, payment.providerRef, amountMinor);
-    }
-    payment.status = amountMinor < payment.amountMinor ? 'partially_refunded' : 'refunded';
-    await payment.save();
-  }
-
   private async sweepOnce() {
     if (this.sweeping) return;
     this.sweeping = true;
@@ -807,10 +754,7 @@ export class BookingService implements OnModuleInit, OnModuleDestroy {
     }
   }
 
-  private async priceSelection(
-    selection: CartItem | SelectionDto,
-    promo: Promo | null,
-  ): Promise<PricedItem> {
+  private async priceSelection(selection: CartItem | SelectionDto): Promise<PricedItem> {
     const horizonDays = this.config.getOrThrow<number>('BOOKING_HORIZON_DAYS');
     await this.horizon.ensureCurrentOrLog(new Date(), horizonDays);
     const item: CartItem = { id: 'id' in selection ? selection.id : 'quote', ...selection };
@@ -834,6 +778,7 @@ export class BookingService implements OnModuleInit, OnModuleDestroy {
       !product ||
       !variant ||
       variant.productId !== String(product._id) ||
+      !isOnSale(variant) ||
       product.status !== 'published'
     ) {
       return {
@@ -842,12 +787,14 @@ export class BookingService implements OnModuleInit, OnModuleDestroy {
         availability: unavailable,
         product: null,
         variant: null,
+        addons: [],
         start: null,
       };
     }
-    const addons = await this.addons.find({ productId: String(product._id) }).lean();
+    const addons = await this.addons.find({ productId: String(product._id), ...ON_SALE }).lean();
     const quote = quotePrice({
       date: selection.date,
+      bookedOn: gulfDate(new Date()),
       pax: selection.pax,
       addons: selection.addons,
       kind: variant.kind as 'shared' | 'private' | 'vip',
@@ -862,13 +809,7 @@ export class BookingService implements OnModuleInit, OnModuleDestroy {
         perPax: addon.perPax,
         maxQty: addon.maxQty,
       })),
-      promo: promo
-        ? {
-            type: promo.type as 'percent' | 'fixed',
-            value: promo.value,
-            minSpendMinor: promo.minSpendMinor,
-          }
-        : null,
+      promo: null,
     });
     const start = slotStart(selection.date, selection.slot);
     const slot = variant.slots.includes(selection.slot)
@@ -877,49 +818,51 @@ export class BookingService implements OnModuleInit, OnModuleDestroy {
           .lean()
       : null;
     if (!start || !slot) {
-      return { item, quote, availability: unavailable, product, variant, start };
+      return { item, quote, availability: unavailable, product, variant, addons, start };
     }
     const availability = remainingSeats(
       {
         capacity: slot.capacity,
         booked: slot.booked,
+        partnerHold: slot.partnerHold,
         activeHolds: await this.state.activeQty(
           String(variant._id),
           selection.date,
           selection.slot,
         ),
-        blocked: slot.blocked,
+        blocked: slot.blocked || (await this.isClosedOn(selection)),
         cutoffMinutes: slot.cutoffMinutes,
         start,
       },
       new Date(),
       inventoryUnits(variant.kind as 'shared' | 'private' | 'vip', selection.pax),
     );
-    return { item, quote, availability, product, variant, start };
+    return { item, quote, availability, product, variant, addons, start };
+  }
+
+  private async isClosedOn({ productId, date }: SelectionDto): Promise<boolean> {
+    return (await this.closures.closureOn(productId, date)) !== null;
   }
 
   private async presentCart(cart: Cart & { _id: unknown; items: CartItem[] }) {
-    const promo = cart.promoCode
-      ? await this.promos.findOne({ code: cart.promoCode }).lean()
-      : null;
-    const priced = await Promise.all(cart.items.map((item) => this.priceSelection(item, null)));
+    const priced = await Promise.all(cart.items.map((item) => this.priceSelection(item)));
     const bookable = priced.filter((row) => row.quote.ok && row.availability.bookable);
     const subtotalMinor = bookable.reduce((sum, row) => sum + row.quote.subtotalMinor, 0);
-    const discountMinor = discountFor(
-      subtotalMinor,
-      promo
-        ? {
-            type: promo.type as 'percent' | 'fixed',
-            value: promo.value,
-            minSpendMinor: promo.minSpendMinor,
-          }
-        : null,
+    const { discountMinor, isBelowMinimum } = await this.checkoutPromo.preview(
+      cart.promoCode,
+      String(cart._id),
+      bookable.map((row) => ({
+        productSlug: row.product!.slug,
+        subtotalMinor: row.quote.subtotalMinor,
+        guests: row.item.pax.adult + row.item.pax.child,
+      })),
     );
     const totalMinor = Math.max(0, subtotalMinor - discountMinor);
     return {
       id: String(cart._id),
       currency: 'AED' as const,
       promoCode: cart.promoCode ?? null,
+      isPromoBelowMinimum: isBelowMinimum,
       items: priced.map((row) => ({
         ...row.item,
         title: row.product?.title ?? null,
@@ -937,40 +880,6 @@ export class BookingService implements OnModuleInit, OnModuleDestroy {
         totalMinor,
         currency: 'AED' as const,
       },
-    };
-  }
-
-  private presentOrder(
-    order: {
-      _id: unknown;
-      reference: string;
-      email: string;
-      status: string;
-      items: unknown[];
-      totals: Order['totals'];
-      contact: Order['contact'];
-      travellers: Order['travellers'];
-      pickup: string;
-      requests: string;
-      currency: string;
-      paymentMode?: string;
-    },
-    vouchers: { code: string; qrData: string }[],
-  ) {
-    return {
-      id: String(order._id),
-      reference: order.reference,
-      email: order.email,
-      status: order.status,
-      items: order.items,
-      totals: order.totals,
-      contact: order.contact,
-      travellers: order.travellers,
-      pickup: order.pickup,
-      requests: order.requests,
-      currency: order.currency,
-      paymentMode: order.paymentMode ?? 'online',
-      vouchers,
     };
   }
 

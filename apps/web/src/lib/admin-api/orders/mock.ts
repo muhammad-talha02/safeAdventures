@@ -1,10 +1,14 @@
 /** The bookings client over invented data held in memory: a reload starts again. */
 import {
+  cancelActionFor,
+  refundableMinorOf,
   cancelOrderRequestSchema,
   orderExportQuerySchema,
   orderListQuerySchema,
   orderNoteRequestSchema,
   pickupRequestSchema,
+  type PickupRefusal,
+  type PickupResponse,
   type CancelOrderResponse,
   type CancelRefusal,
   type OrderDetail,
@@ -46,6 +50,10 @@ function changes({ answer, onRow }: Server, now: () => Date): Omit<OrdersClient,
         const request = cancelOrderRequestSchema.safeParse(input);
         if (!request.success) return failed('refused');
         return onRow<CancelOrderResponse, CancelRefusal>(orderId, (row) => {
+          const shown = request.data.expectedRefundableMinor;
+          if (cancelActionFor(row.status) && shown !== refundableMinorOf(row)) {
+            return { refused: 'refundable_changed' };
+          }
           const result = cancelled(row, request.data, now());
           if (!result) return { refused: 'refund_too_high' };
           return { row: result.order, data: result.answer };
@@ -55,10 +63,11 @@ function changes({ answer, onRow }: Server, now: () => Date): Omit<OrdersClient,
       answer(() => {
         const change = pickupRequestSchema.safeParse(input);
         if (!change.success) return failed('refused');
-        return onRow(orderId, (row) => ({
-          row: withPickup(row, change.data, now()),
-          data: change.data,
-        }));
+        return onRow<PickupResponse, PickupRefusal>(orderId, (row) => {
+          if (change.data.updatedAt !== row.updatedAt) return { refused: 'version_conflict' };
+          const next = withPickup(row, change.data, now());
+          return { row: next, data: { ...change.data, updatedAt: next.updatedAt } };
+        });
       }),
     // Nothing is sent from sample data, and the answer says so.
     resendVoucher: (orderId) =>
